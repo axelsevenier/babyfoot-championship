@@ -4,9 +4,8 @@ Site web pour gérer un championnat de babyfoot en entreprise. Remplace le fichi
 
 ## Fonctionnalités
 
-- **Classement général** — cumul de toute la saison avec podium
+- **Classement** — un seul onglet : choix de l'année (2026, 2027…), puis du mois (ouvert par défaut sur le mois en cours) ou de l'année entière avec podium. Chaque nouvelle année repart avec ses propres classements mensuels.
 - **Saisir un match** — formulaire 2v2 avec score et date
-- **Classements mensuels** — classement par mois (minimum 3 matchs)
 - **Historique** — tous les matchs filtrables par mois ou joueur
 - **Analyse des duos** — équilibrage des coéquipiers (URGENT / Rattraper)
 - **Gestion des joueurs** — ajout / suppression
