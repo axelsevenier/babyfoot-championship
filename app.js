@@ -231,7 +231,7 @@ function setMode(mode) {
   // Re-render la page active
   const activePage = document.querySelector('.page.active')?.id?.replace('page-','');
   renders[activePage] && renders[activePage]();
-  renderSaisie();
+  renderSaisie(true);
 }
 window.setMode = setMode;
 
@@ -522,26 +522,29 @@ function renderGeneral() {
 }
 
 // ─── Render: Saisie ───────────────────────────────────────────────────────────
-function renderSaisie() {
+// reset = true : on repart d'un formulaire vierge (changement de mode 2v2/1v1).
+// Sinon (changement d'onglet, ajout/retrait d'un joueur, mise à jour Firebase) on conserve la saisie en cours :
+// joueurs choisis, mois, et texte de la proposition affichée.
+function renderSaisie(reset = false) {
   const moisSel = document.getElementById('s-mois');
+  const moisPrecedent = moisSel.options.length ? moisSel.value : '';
   moisSel.innerHTML = MOIS_NOMS.map((m,i) => `<option value="${i}">${m}</option>`).join('');
-  moisSel.value = new Date().getMonth();
+  moisSel.value = (!reset && moisPrecedent !== '') ? moisPrecedent : new Date().getMonth();
   const opts = '<option value="">— Choisir —</option>' + S().joueurs.map(j => `<option>${j}</option>`).join('');
 
-  if (currentMode === '2v2') {
-    ['s-a1','s-a2','s-b1','s-b2'].forEach(id => {
-      document.getElementById(id).innerHTML = opts;
-      document.getElementById(id).value = '';
-    });
-  } else {
-    ['s-1a','s-1b'].forEach(id => {
-      document.getElementById(id).innerHTML = opts;
-      document.getElementById(id).value = '';
-    });
-  }
+  const ids = currentMode === '2v2' ? ['s-a1','s-a2','s-b1','s-b2'] : ['s-1a','s-1b'];
+  let selectionPerdue = false;
+  ids.forEach(id => {
+    const el = document.getElementById(id);
+    const precedent = reset ? '' : el.value;
+    el.innerHTML = opts;
+    el.value = precedent;
+    // Joueur retiré entre-temps : la liste ne le contient plus, la proposition affichée n'est plus valable
+    if (precedent && el.value !== precedent) selectionPerdue = true;
+  });
   const dateEl = document.getElementById('s-date');
   if (!dateEl.value) dateEl.value = new Date().toISOString().split('T')[0];
-  showSuggestInfo('');
+  if (reset || selectionPerdue) showSuggestInfo('');
   loadPresence();
   updateWinnerPreview();
 }
