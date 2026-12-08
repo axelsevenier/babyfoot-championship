@@ -338,6 +338,7 @@ function getSeuilPct(mois) {
 async function reloadSeuils() {
   try { seuilsParMois = (await fbGet('/seuils')) || {}; } catch (e) {}
   const activePage = document.querySelector('.page.active')?.id?.replace('page-', '');
+  if (activePage === 'general') renderGeneral();
   if (activePage === 'mensuel') renderMensuel(activeMois);
   if (activePage === 'palmares') renderPalmares();
 }
@@ -384,6 +385,23 @@ async function setSeuilPourcent(v) {
 }
 window.setSeuilPourcent = setSeuilPourcent;
 
+// Seuil du classement général (2v2 uniquement) : même principe et même stockage Firebase (/seuils) que les mois.
+const cleSeuilGeneral = () => `${currentMode}_general`;
+function getSeuilPctGeneral() {
+  const v = seuilsParMois[cleSeuilGeneral()];
+  return typeof v === 'number' ? v : SEUIL_PCT_DEFAUT;
+}
+async function setSeuilPourcentGeneral(v) {
+  if (currentMode !== '2v2') return;
+  const n = Math.max(0, Math.min(100, parseInt(v)));
+  if (isNaN(n)) return;
+  const cle = cleSeuilGeneral();
+  seuilsParMois[cle] = n;
+  renderGeneral();
+  try { await fbSet(`/seuils/${cle}`, n); } catch (e) { console.error(e); }
+}
+window.setSeuilPourcentGeneral = setSeuilPourcentGeneral;
+
 function sortedRanking(matchs, joueurs, minMatchs = 0) {
   return joueurs
     .map(j => ({ j, ...calcStats(matchs, j) }))
@@ -426,13 +444,39 @@ function sortBy(col) {
 window.sortBy = sortBy;
 
 // ─── Render: Classement général ───────────────────────────────────────────────
+// 2v2 : seuil dynamique (même principe que les classements mensuels, réglable et partagé via Firebase).
+// 1v1 : seuil fixe de 10 matchs, inchangé.
+const SEUIL_GEN_FIXE = 10;
+const SUB_GEN_FIXE = 'Cumul toute la saison · min. 10 matchs pour figurer dans le haut du tableau';
+
 function renderGeneral() {
-  const SEUIL_GEN = 10;
-  const qualifies = sortedRanking(S().matchs, S().joueurs, SEUIL_GEN);
-  const nonQualifies = S().joueurs
+  const dynamique = currentMode === '2v2';
+  const seuilPourcent = getSeuilPctGeneral();
+  let SEUIL_GEN = SEUIL_GEN_FIXE, mediane = 0;
+  if (dynamique) { const sd = seuilDynamique(S().matchs, seuilPourcent); SEUIL_GEN = sd.seuil; mediane = sd.mediane; }
+
+  const ctrlGen = document.getElementById('seuil-control-gen');
+  if (ctrlGen) ctrlGen.style.display = dynamique ? '' : 'none';
+  const inputGen = document.getElementById('seuil-pct-gen');
+  if (inputGen && dynamique && document.activeElement !== inputGen) inputGen.value = seuilPourcent;
+  const resGen = document.getElementById('seuil-result-gen');
+  if (resGen) resGen.textContent = dynamique ? `→ ${SEUIL_GEN} matchs minimum` : '';
+  const subGen = document.getElementById('general-sub');
+  if (subGen) subGen.textContent = dynamique
+    ? `Cumul toute la saison · seuil actuel : ${SEUIL_GEN} matchs (${seuilPourcent} % de la médiane, ${String(mediane).replace('.', ',')} matchs)`
+    : SUB_GEN_FIXE;
+
+  let qualifies = sortedRanking(S().matchs, S().joueurs, SEUIL_GEN);
+  let nonQualifies = S().joueurs
     .map(j => ({ j, ...calcStats(S().matchs, j) }))
     .filter(r => r.matchs > 0 && r.matchs < SEUIL_GEN)
     .sort((a, b) => b.v - a.v || b.ratio - a.ratio || b.diff - a.diff);
+  // Tout début de saison : personne n'a encore atteint le seuil → classement provisoire de tout le monde
+  if (dynamique && !qualifies.length && S().matchs.length) {
+    qualifies = sortedRanking(S().matchs, S().joueurs, 1);
+    nonQualifies = [];
+    if (subGen) subGen.textContent = `Classement provisoire : personne n'a encore ${SEUIL_GEN} matchs`;
+  }
   const rows = [...qualifies, ...nonQualifies];
   const top3 = qualifies.slice(0, 3);
   const medals = ['🥇','🥈','🥉'];
@@ -449,7 +493,10 @@ function renderGeneral() {
   ).join('');
   animateCounters();
 
-  const evo = evolutionClasses(S().matchs, S().joueurs, () => SEUIL_GEN);
+  const seuilDeGen = dynamique
+    ? m => { const s = seuilDynamique(m, seuilPourcent).seuil; return defaultRanking(m, S().joueurs, s).length ? s : 1; }
+    : () => SEUIL_GEN_FIXE;
+  const evo = evolutionClasses(S().matchs, S().joueurs, seuilDeGen);
   document.getElementById('tbody-general').innerHTML = rows.map((r, i) => {
     const estClasse = i < qualifies.length;
     const medal = (estClasse && i < 3) ? medals[i] : (i + 1);
