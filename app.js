@@ -44,7 +44,40 @@ let state = {
   '2v2': { joueurs: [...DEFAULT_JOUEURS], matchs: [] },
   '1v1': { joueurs: [...DEFAULT_JOUEURS], matchs: [] }
 };
-let activeMois = new Date().getMonth();
+// Période = année × 12 + mois (ex. mai 2026 → 2026*12+4). Les matchs enregistrés avant l'arrivée
+// des années n'ont pas de champ « annee » : ils sont rattachés à 2026, année de lancement du championnat.
+const ANNEE_DEPART = 2026;
+const periode = (annee, mois) => annee * 12 + mois;
+const anneeDe = p => Math.floor(p / 12);
+const moisDe = p => p % 12;
+const periodeCourante = () => periode(new Date().getFullYear(), new Date().getMonth());
+function normaliserMatchs(raw) {
+  return raw ? Object.entries(raw).map(([id, m]) => {
+    const annee = m.annee || ANNEE_DEPART;
+    return { ...m, _id: id, annee, p: periode(annee, m.mois) };
+  }) : [];
+}
+// Années proposées : celles qui ont des matchs (2v2 ou 1v1) + l'année en cours
+function anneesConnues() {
+  const set = new Set([new Date().getFullYear()]);
+  ['2v2', '1v1'].forEach(md => state[md].matchs.forEach(m => set.add(m.annee)));
+  return [...set].sort((a, b) => a - b);
+}
+const plusieursAnnees = () => anneesConnues().length > 1;
+// Libellés : l'année n'est ajoutée que lorsqu'il y en a plusieurs (inutile tant qu'on est en 2026)
+const libMois = p => MOIS_NOMS[moisDe(p)] + (plusieursAnnees() ? ' ' + anneeDe(p) : '');
+const libMoisCourt = p => MOIS_COURT[moisDe(p)] + (plusieursAnnees() ? ' ’' + String(anneeDe(p)).slice(2) : '');
+const periodesAvecMatchs = () => [...new Set(S().matchs.map(m => m.p))].sort((a, b) => a - b);
+// Sélecteur de mois (saisie, modification) : 12 mois par année, l'année la plus récente en premier
+function optionsPeriodes() {
+  const annees = anneesConnues().slice().reverse();
+  const opts = a => MOIS_NOMS.map((n, i) => `<option value="${periode(a, i)}">${n}${annees.length > 1 ? ' ' + a : ''}</option>`).join('');
+  return annees.length > 1 ? annees.map(a => `<optgroup label="${a}">${opts(a)}</optgroup>`).join('') : opts(annees[0]);
+}
+
+// Onglet Classement : année affichée + vue ('annee' ou numéro du mois 0-11). Par défaut : le mois en cours.
+let classAnnee = new Date().getFullYear();
+let classVue = new Date().getMonth();
 let currentSort = 'ratio';
 let sortDir = 1;
 let lastMatchCount = { '2v2': 0, '1v1': 0 };
@@ -129,7 +162,7 @@ async function initFirebase() {
         for (const m of DEFAULT_MATCHS_2V2) await fbPush(`/${mode}/matchs`, m);
         matchsRaw = await fbGet(`/${mode}/matchs`);
       }
-      state[mode].matchs = matchsRaw ? Object.entries(matchsRaw).map(([id,m]) => ({...m, _id: id})) : [];
+      state[mode].matchs = normaliserMatchs(matchsRaw);
       lastMatchCount[mode] = state[mode].matchs.length;
     }
 
@@ -139,7 +172,9 @@ async function initFirebase() {
     paused = Array.isArray(pausedRaw) ? pausedRaw : Object.values(pausedRaw || {});
 
     showLoading(false);
-    renderMensuel(activeMois);
+    const sl = document.getElementById('season-label');
+    if (sl) sl.textContent = `Saison ${new Date().getFullYear()}`;
+    renderClassement();
     renderSaisie();
 
     // Écoute temps réel pour les deux modes
@@ -160,7 +195,7 @@ async function initFirebase() {
 
 async function reloadMatchs(mode, notify = false) {
   const matchsRaw = await fbGet(`/${mode}/matchs`);
-  state[mode].matchs = matchsRaw ? Object.entries(matchsRaw).map(([id,m]) => ({...m, _id: id})) : [];
+  state[mode].matchs = normaliserMatchs(matchsRaw);
 
   if (notify && state[mode].matchs.length > lastMatchCount[mode]) {
     const last = state[mode].matchs[state[mode].matchs.length - 1];
@@ -175,8 +210,7 @@ async function reloadMatchs(mode, notify = false) {
 
   if (mode !== currentMode) return;
   const activePage = document.querySelector('.page.active')?.id?.replace('page-','');
-  if (activePage === 'general') renderGeneral();
-  if (activePage === 'mensuel') renderMensuel(activeMois);
+  if (activePage === 'classement') renderClassement();
   if (activePage === 'palmares') renderPalmares();
   if (activePage === 'matchs') renderHistory();
   if (activePage === 'duos') renderDuos();
@@ -329,17 +363,17 @@ function getRankEvolution(matchs, joueurs) {
 // Stocké dans Firebase (/seuils) : le même réglage s'applique à tout le monde.
 const SEUIL_PCT_DEFAUT = 50;
 let seuilsParMois = {};
-const cleSeuil = mois => `${currentMode}_m${mois}`;
-function getSeuilPct(mois) {
-  const v = seuilsParMois[cleSeuil(mois)];
+// Clés Firebase : 2026 garde ses clés d'origine (« 2v2_m4 », « 2v2_general ») ; les années suivantes ont la leur (« 2v2_2027_m0 »).
+const cleSeuil = p => anneeDe(p) === ANNEE_DEPART ? `${currentMode}_m${moisDe(p)}` : `${currentMode}_${anneeDe(p)}_m${moisDe(p)}`;
+function getSeuilPct(p) {
+  const v = seuilsParMois[cleSeuil(p)];
   return typeof v === 'number' ? v : SEUIL_PCT_DEFAUT;
 }
 
 async function reloadSeuils() {
   try { seuilsParMois = (await fbGet('/seuils')) || {}; } catch (e) {}
   const activePage = document.querySelector('.page.active')?.id?.replace('page-', '');
-  if (activePage === 'general') renderGeneral();
-  if (activePage === 'mensuel') renderMensuel(activeMois);
+  if (activePage === 'classement') renderClassement();
   if (activePage === 'palmares') renderPalmares();
 }
 
@@ -378,15 +412,15 @@ function evolutionClasses(matchs, joueurs, seuilDe) {
 async function setSeuilPourcent(v) {
   const n = Math.max(0, Math.min(100, parseInt(v)));
   if (isNaN(n)) return;
-  const cle = cleSeuil(activeMois);
+  const cle = cleSeuil(periode(classAnnee, classVue));
   seuilsParMois[cle] = n;
-  renderMensuel(activeMois);
+  renderClassement();
   try { await fbSet(`/seuils/${cle}`, n); } catch (e) { console.error(e); }
 }
 window.setSeuilPourcent = setSeuilPourcent;
 
 // Seuil du classement général (2v2 uniquement) : même principe et même stockage Firebase (/seuils) que les mois.
-const cleSeuilGeneral = () => `${currentMode}_general`;
+const cleSeuilGeneral = (a = classAnnee) => a === ANNEE_DEPART ? `${currentMode}_general` : `${currentMode}_${a}_general`;
 function getSeuilPctGeneral() {
   const v = seuilsParMois[cleSeuilGeneral()];
   return typeof v === 'number' ? v : SEUIL_PCT_DEFAUT;
@@ -397,7 +431,7 @@ async function setSeuilPourcentGeneral(v) {
   if (isNaN(n)) return;
   const cle = cleSeuilGeneral();
   seuilsParMois[cle] = n;
-  renderGeneral();
+  renderClassement();
   try { await fbSet(`/seuils/${cle}`, n); } catch (e) { console.error(e); }
 }
 window.setSeuilPourcentGeneral = setSeuilPourcentGeneral;
@@ -414,7 +448,7 @@ function sortedRanking(matchs, joueurs, minMatchs = 0) {
 }
 
 // ─── Navigation ───────────────────────────────────────────────────────────────
-const PAGE_ORDER = ['general','saisie','mensuel','palmares','matchs','duos','joueurs'];
+const PAGE_ORDER = ['classement','saisie','palmares','matchs','duos','joueurs'];
 
 function showPage(id) {
   document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
@@ -439,7 +473,7 @@ function sortBy(col) {
   else { currentSort = col; sortDir = 1; }
   document.querySelectorAll('.sortable').forEach(th => th.classList.remove('active-sort'));
   document.querySelector(`.sortable[data-sort="${col}"]`)?.classList.add('active-sort');
-  renderGeneral();
+  renderClassement();
 }
 window.sortBy = sortBy;
 
@@ -447,13 +481,14 @@ window.sortBy = sortBy;
 // 2v2 : seuil dynamique (même principe que les classements mensuels, réglable et partagé via Firebase).
 // 1v1 : seuil fixe de 10 matchs, inchangé.
 const SEUIL_GEN_FIXE = 10;
-const SUB_GEN_FIXE = 'Cumul toute la saison · min. 10 matchs pour figurer dans le haut du tableau';
+const subGenFixe = () => `Cumul de l’année ${classAnnee} · min. 10 matchs pour figurer dans le haut du tableau`;
 
-function renderGeneral() {
+function renderAnnuel() {
+  const matchsAn = S().matchs.filter(m => m.annee === classAnnee);
   const dynamique = currentMode === '2v2';
   const seuilPourcent = getSeuilPctGeneral();
   let SEUIL_GEN = SEUIL_GEN_FIXE, mediane = 0;
-  if (dynamique) { const sd = seuilDynamique(S().matchs, seuilPourcent); SEUIL_GEN = sd.seuil; mediane = sd.mediane; }
+  if (dynamique) { const sd = seuilDynamique(matchsAn, seuilPourcent); SEUIL_GEN = sd.seuil; mediane = sd.mediane; }
 
   const ctrlGen = document.getElementById('seuil-control-gen');
   if (ctrlGen) ctrlGen.style.display = dynamique ? '' : 'none';
@@ -461,19 +496,25 @@ function renderGeneral() {
   if (inputGen && dynamique && document.activeElement !== inputGen) inputGen.value = seuilPourcent;
   const resGen = document.getElementById('seuil-result-gen');
   if (resGen) resGen.textContent = dynamique ? `→ ${SEUIL_GEN} matchs minimum` : '';
-  const subGen = document.getElementById('general-sub');
+  const subGen = document.getElementById('classement-sub');
   if (subGen) subGen.textContent = dynamique
-    ? `Cumul toute la saison · seuil actuel : ${SEUIL_GEN} matchs (${seuilPourcent} % de la médiane, ${String(mediane).replace('.', ',')} matchs)`
-    : SUB_GEN_FIXE;
+    ? `Cumul de l’année ${classAnnee} · seuil actuel : ${SEUIL_GEN} matchs (${seuilPourcent} % de la médiane, ${String(mediane).replace('.', ',')} matchs)`
+    : subGenFixe();
 
-  let qualifies = sortedRanking(S().matchs, S().joueurs, SEUIL_GEN);
+  if (!matchsAn.length) {
+    if (subGen) subGen.textContent = `Aucun match en ${classAnnee} pour l’instant`;
+    document.getElementById('podium-row').innerHTML = '';
+    document.getElementById('tbody-general').innerHTML = `<tr><td colspan="7"><div class="empty-state"><div class="empty-icon">📭</div><p>Aucun match en ${classAnnee}.</p></div></td></tr>`;
+    return;
+  }
+  let qualifies = sortedRanking(matchsAn, S().joueurs, SEUIL_GEN);
   let nonQualifies = S().joueurs
-    .map(j => ({ j, ...calcStats(S().matchs, j) }))
+    .map(j => ({ j, ...calcStats(matchsAn, j) }))
     .filter(r => r.matchs > 0 && r.matchs < SEUIL_GEN)
     .sort((a, b) => b.v - a.v || b.ratio - a.ratio || b.diff - a.diff);
-  // Tout début de saison : personne n'a encore atteint le seuil → classement provisoire de tout le monde
-  if (dynamique && !qualifies.length && S().matchs.length) {
-    qualifies = sortedRanking(S().matchs, S().joueurs, 1);
+  // Tout début d'année : personne n'a encore atteint le seuil → classement provisoire de tout le monde
+  if (dynamique && !qualifies.length && matchsAn.length) {
+    qualifies = sortedRanking(matchsAn, S().joueurs, 1);
     nonQualifies = [];
     if (subGen) subGen.textContent = `Classement provisoire : personne n'a encore ${SEUIL_GEN} matchs`;
   }
@@ -496,7 +537,7 @@ function renderGeneral() {
   const seuilDeGen = dynamique
     ? m => { const s = seuilDynamique(m, seuilPourcent).seuil; return defaultRanking(m, S().joueurs, s).length ? s : 1; }
     : () => SEUIL_GEN_FIXE;
-  const evo = evolutionClasses(S().matchs, S().joueurs, seuilDeGen);
+  const evo = evolutionClasses(matchsAn, S().joueurs, seuilDeGen);
   document.getElementById('tbody-general').innerHTML = rows.map((r, i) => {
     const estClasse = i < qualifies.length;
     const medal = (estClasse && i < 3) ? medals[i] : (i + 1);
@@ -504,7 +545,7 @@ function renderGeneral() {
     const diffStr = r.diff > 0 ? '+' + r.diff : r.diff;
     const e = evo[r.j] || 0;
     const evoIcon = !estClasse ? '' : e > 0 ? '<span style="color:#16a34a;font-size:11px">▲</span>' : e < 0 ? '<span style="color:#dc2626;font-size:11px">▼</span>' : '<span style="color:var(--gray-300);font-size:11px">–</span>';
-    const streak = getStreak(S().matchs, r.j);
+    const streak = getStreak(matchsAn, r.j);
     const streakBadge = streak >= 3 ? ` <span style="font-size:11px;background:#fef3c7;color:#92400e;padding:1px 6px;border-radius:100px;font-weight:600">🔥${streak}</span>` : '';
     const divider = (i === qualifies.length && nonQualifies.length)
       ? `<tr><td colspan="7" style="font-size:11px;color:var(--text-soft);padding:8px 12px;background:var(--surface-2);border-top:1px dashed var(--border);font-weight:600">Moins de ${SEUIL_GEN} matchs joués — classés par nombre de victoires</td></tr>`
@@ -528,8 +569,8 @@ function renderGeneral() {
 function renderSaisie(reset = false) {
   const moisSel = document.getElementById('s-mois');
   const moisPrecedent = moisSel.options.length ? moisSel.value : '';
-  moisSel.innerHTML = MOIS_NOMS.map((m,i) => `<option value="${i}">${m}</option>`).join('');
-  moisSel.value = (!reset && moisPrecedent !== '') ? moisPrecedent : new Date().getMonth();
+  moisSel.innerHTML = optionsPeriodes();
+  moisSel.value = (!reset && moisPrecedent !== '') ? moisPrecedent : periodeCourante();
   const opts = '<option value="">— Choisir —</option>' + S().joueurs.map(j => `<option>${j}</option>`).join('');
 
   const ids = currentMode === '2v2' ? ['s-a1','s-a2','s-b1','s-b2'] : ['s-1a','s-1b'];
@@ -649,8 +690,8 @@ async function suggestMatch(dir = 1) {
   // Joueurs proposables : ni en pause, ni absents aujourd'hui
   const actifs = S().joueurs.filter(j => !paused.includes(j) && !absentsJour.list.includes(j));
   // Équilibrage basé sur le mois sélectionné dans le formulaire de saisie
-  const moisCible = parseInt(document.getElementById('s-mois')?.value ?? new Date().getMonth());
-  const matchsMois = S().matchs.filter(m => m.mois === moisCible);
+  const moisCible = parseInt(document.getElementById('s-mois')?.value || periodeCourante());
+  const matchsMois = S().matchs.filter(m => m.p === moisCible);
   // Équilibrage du nombre de matchs par joueur sur la journée (date du formulaire)
   const jour = document.getElementById('s-date')?.value || new Date().toISOString().split('T')[0];
   const matchsJour = S().matchs.filter(m => m.date === jour);
@@ -796,7 +837,8 @@ function updateWinnerPreview() {
 window.updateWinnerPreview = updateWinnerPreview;
 
 async function saveMatch() {
-  const mois = parseInt(document.getElementById('s-mois').value);
+  const pSaisie = parseInt(document.getElementById('s-mois').value);
+  const mois = moisDe(pSaisie), annee = anneeDe(pSaisie);
   const date = document.getElementById('s-date').value;
   const msg = document.getElementById('s-msg');
   let matchData;
@@ -810,7 +852,7 @@ async function saveMatch() {
     const bb = parseInt(document.getElementById('s-bb').value) || 0;
     if (new Set([a1,a2,b1,b2]).size < 4) { msg.textContent = '⚠ 4 joueurs différents requis.'; msg.className = 'save-msg error'; return; }
     if (ba === bb) { msg.textContent = '⚠ Pas de match nul.'; msg.className = 'save-msg error'; return; }
-    matchData = { mois, a1, a2, b1, b2, ba, bb, date };
+    matchData = { mois, annee, a1, a2, b1, b2, ba, bb, date };
   } else {
     const a1 = document.getElementById('s-1a').value;
     const b1 = document.getElementById('s-1b').value;
@@ -818,7 +860,7 @@ async function saveMatch() {
     const bb = parseInt(document.getElementById('s-1bb').value) || 0;
     if (a1 === b1) { msg.textContent = '⚠ 2 joueurs différents requis.'; msg.className = 'save-msg error'; return; }
     if (ba === bb) { msg.textContent = '⚠ Pas de match nul.'; msg.className = 'save-msg error'; return; }
-    matchData = { mois, a1, b1, ba, bb, date };
+    matchData = { mois, annee, a1, b1, ba, bb, date };
   }
 
   const btn = document.querySelector('#page-saisie .form-actions .btn-primary');
@@ -846,35 +888,56 @@ async function saveMatch() {
 }
 window.saveMatch = saveMatch;
 
-// ─── Render: Mensuel ──────────────────────────────────────────────────────────
-function renderMensuel(mois) {
-  if (mois !== undefined) activeMois = mois;
-  document.getElementById('month-pills').innerHTML = MOIS_NOMS.map((m, i) => {
-    const hasData = S().matchs.some(x => x.mois === i);
-    return `<button class="month-pill ${i === activeMois ? 'active' : ''} ${!hasData ? 'empty' : ''}" onclick="renderMensuel(${i})">${m}</button>`;
-  }).join('');
+// ─── Render: Classement (onglets année + mois) ────────────────────────────────
+function renderClassement() {
+  const annees = anneesConnues();
+  if (!annees.includes(classAnnee)) classAnnee = annees[annees.length - 1];
+  document.getElementById('year-tabs').innerHTML = annees.map(a =>
+    `<button class="year-tab ${a === classAnnee ? 'active' : ''}" role="tab" aria-selected="${a === classAnnee}" onclick="setClassAnnee(${a})">${a}</button>`
+  ).join('');
+  const aDesMatchs = i => S().matchs.some(x => x.p === periode(classAnnee, i));
+  document.getElementById('month-pills').innerHTML =
+    `<button class="month-pill year-pill ${classVue === 'annee' ? 'active' : ''}" role="tab" aria-selected="${classVue === 'annee'}" onclick="setClassVue('annee')">Année ${classAnnee}</button>` +
+    MOIS_NOMS.map((m, i) =>
+      `<button class="month-pill ${i === classVue ? 'active' : ''} ${!aDesMatchs(i) ? 'empty' : ''}" role="tab" aria-selected="${i === classVue}" onclick="setClassVue(${i})">${m}</button>`
+    ).join('');
+  const annuel = classVue === 'annee';
+  document.getElementById('vue-annee').style.display = annuel ? '' : 'none';
+  document.getElementById('vue-mois').style.display = annuel ? 'none' : '';
+  document.getElementById('classement-title').textContent = annuel
+    ? `Classement ${classAnnee}`
+    : `${MOIS_NOMS[classVue]} ${classAnnee}`;
+  if (annuel) renderAnnuel(); else renderMensuel(periode(classAnnee, classVue));
+}
+window.renderClassement = renderClassement;
+function setClassAnnee(a) { classAnnee = a; renderClassement(); }
+function setClassVue(v) { classVue = v; renderClassement(); }
+window.setClassAnnee = setClassAnnee;
+window.setClassVue = setClassVue;
 
-  const matchsMois = S().matchs.filter(m => m.mois === activeMois);
+// ─── Render: Mensuel ──────────────────────────────────────────────────────────
+function renderMensuel(p) {
+  const matchsMois = S().matchs.filter(m => m.p === p);
   const content = document.getElementById('mensuel-content');
-  const seuilPourcent = getSeuilPct(activeMois);
+  const seuilPourcent = getSeuilPct(p);
   const inputPct = document.getElementById('seuil-pct');
   if (inputPct && document.activeElement !== inputPct) inputPct.value = seuilPourcent;
   const labelPct = document.getElementById('seuil-label');
-  const nomMois = MOIS_NOMS[activeMois].toLowerCase();
+  const nomMois = MOIS_NOMS[moisDe(p)].toLowerCase();
   if (labelPct) labelPct.textContent = `Seuil ${/^[aeiouyàâéèêîôû]/.test(nomMois) ? 'd’' : 'de '}${nomMois}`;
   const seuilRes0 = document.getElementById('seuil-result');
   if (seuilRes0) seuilRes0.textContent = '';
   if (!matchsMois.length) {
-    const subLabel0 = document.getElementById('mensuel-sub');
+    const subLabel0 = document.getElementById('classement-sub');
     if (subLabel0) subLabel0.textContent = `Seuil : ${seuilPourcent} % des matchs du joueur médian du mois (3 minimum)`;
-    content.innerHTML = `<div class="empty-state"><div class="empty-icon">📭</div><p>Aucun match en ${MOIS_NOMS[activeMois]}.</p></div>`;
+    content.innerHTML = `<div class="empty-state"><div class="empty-icon">📭</div><p>Aucun match en ${MOIS_NOMS[moisDe(p)].toLowerCase()} ${anneeDe(p)}.</p></div>`;
     return;
   }
 
   // Seuil dynamique : X % du nombre de matchs du joueur médian du mois, arrondi au supérieur, 3 minimum
   const joueursMoisAll = [...new Set(matchsMois.flatMap(m => currentMode === '1v1' ? [m.a1,m.b1] : [m.a1,m.a2,m.b1,m.b2]))];
   const { seuil: SEUIL_MOIS, mediane } = seuilDynamique(matchsMois, seuilPourcent);
-  const subLabel = document.getElementById('mensuel-sub');
+  const subLabel = document.getElementById('classement-sub');
   if (subLabel) subLabel.textContent =
     `Seuil actuel : ${SEUIL_MOIS} matchs (${seuilPourcent} % de la médiane du mois, ${String(mediane).replace('.', ',')} matchs)`;
   const seuilRes = document.getElementById('seuil-result');
@@ -936,7 +999,7 @@ let palmaresMoisFilter = ''; // '' = toute la saison
 
 function palmaresMatchs() {
   if (palmaresMoisFilter === '') return S().matchs;
-  return S().matchs.filter(m => m.mois === parseInt(palmaresMoisFilter));
+  return S().matchs.filter(m => m.p === parseInt(palmaresMoisFilter));
 }
 
 function setPalmaresFilter(val) {
@@ -953,13 +1016,13 @@ window.setPalmaresFilter = setPalmaresFilter;
 
 function renderPalmares() {
   const content = document.getElementById('palmares-content');
-  const moisAvecData = [...new Set(S().matchs.map(m => m.mois))].sort((a,b) => a-b);
+  const moisAvecData = periodesAvecMatchs();
   if (!moisAvecData.length) { content.innerHTML = '<div class="empty-state"><div class="empty-icon">🎖️</div><p>Aucune donnée.</p></div>'; return; }
 
   const fMatchs = palmaresMatchs(); // matchs filtrés pour records + comparateur
 
   const titresHTML = moisAvecData.map(mois => {
-    const matchsMois = S().matchs.filter(m => m.mois === mois);
+    const matchsMois = S().matchs.filter(m => m.p === mois);
     const seuilM = seuilDynamique(matchsMois, getSeuilPct(mois)).seuil;
     let ranked = defaultRanking(matchsMois, S().joueurs, seuilM);
     if (!ranked.length) ranked = defaultRanking(matchsMois, S().joueurs, 1);
@@ -967,7 +1030,7 @@ function renderPalmares() {
     const winner = ranked[0];
     return `<div class="palmares-month-card">
       <span style="font-size:24px">🥇</span>
-      <div><div class="palmares-mois">${MOIS_NOMS[mois]}</div>
+      <div><div class="palmares-mois">${libMois(mois)}</div>
       <div class="palmares-winner">${winner.j}</div>
       <div class="palmares-stats">${winner.v}V · ${winner.d}D · ${winner.ratio}% de réussite</div></div>
     </div>`;
@@ -976,7 +1039,7 @@ function renderPalmares() {
   const joueursHTML = S().joueurs.map(j => {
     const globalStats = calcStats(S().matchs, j);
     const monthlyRatios = moisAvecData.map(mois => {
-      const mm = S().matchs.filter(m => m.mois === mois);
+      const mm = S().matchs.filter(m => m.p === mois);
       const s = calcStats(mm, j);
       return { mois, ...s };
     }).filter(s => s.matchs > 0);
@@ -986,7 +1049,7 @@ function renderPalmares() {
 
     const ratiosBars = monthlyRatios.map(s =>
       `<div class="month-ratio-row">
-        <span class="month-ratio-label">${MOIS_COURT[s.mois]}</span>
+        <span class="month-ratio-label">${libMoisCourt(s.mois)}</span>
         <div style="flex:1"><div class="ratio-bar-wrap"><div class="ratio-bar" style="width:${s.ratio}%"></div></div></div>
         <span class="month-ratio-val">${s.ratio}%</span>
       </div>`
@@ -997,7 +1060,7 @@ function renderPalmares() {
         <div class="player-avatar" style="width:40px;height:40px;${avatarStyle(j)}">${j.slice(0,2).toUpperCase()}</div>
         <div style="flex:1">
           <div style="font-weight:700;font-size:15px">${j}</div>
-          <div style="font-size:12px;color:var(--text-soft)">${globalStats.v}V · ${globalStats.d}D · ${globalStats.ratio}% sur la saison</div>
+          <div style="font-size:12px;color:var(--text-soft)">${globalStats.v}V · ${globalStats.d}D · ${globalStats.ratio}% au total</div>
         </div>
         <span style="color:var(--gray-400);font-size:18px">▸</span>
       </div>
@@ -1038,7 +1101,7 @@ function renderPalmares() {
     if (!maxStreak || ms > maxStreak.n) maxStreak = { j, n: ms };
   });
   const parMois = {};
-  fMatchs.forEach(m => { parMois[m.mois] = (parMois[m.mois] || 0) + 1; });
+  fMatchs.forEach(m => { parMois[m.p] = (parMois[m.p] || 0) + 1; });
   let moisActif = null;
   Object.entries(parMois).forEach(([mois, n]) => {
     if (!moisActif || n > moisActif.n) moisActif = { mois: parseInt(mois), n };
@@ -1048,8 +1111,8 @@ function renderPalmares() {
   const bigWinLabel = bigWin ? `${is1v1BW ? bigWin.a1 : bigWin.a1+' & '+bigWin.a2} ${bigWin.ba} – ${bigWin.bb} ${is1v1BW ? bigWin.b1 : bigWin.b1+' & '+bigWin.b2}` : '—';
 
   // Sélecteur de mois pour records + comparateur
-  const moisFilterOptions = '<option value="">Toute la saison</option>' + moisAvecData.map(mois =>
-    `<option value="${mois}" ${String(mois) === palmaresMoisFilter ? 'selected' : ''}>${MOIS_NOMS[mois]}</option>`
+  const moisFilterOptions = '<option value="">Depuis le début</option>' + moisAvecData.map(mois =>
+    `<option value="${mois}" ${String(mois) === palmaresMoisFilter ? 'selected' : ''}>${libMois(mois)}</option>`
   ).join('');
   const filterHTML = `
     <div style="display:flex;align-items:center;gap:.75rem;margin-bottom:1rem;flex-wrap:wrap">
@@ -1057,14 +1120,14 @@ function renderPalmares() {
       <select class="form-select" style="width:auto;min-width:160px" onchange="setPalmaresFilter(this.value)">${moisFilterOptions}</select>
     </div>`;
 
-  const periodLabel = palmaresMoisFilter === '' ? '' : ` (${MOIS_NOMS[parseInt(palmaresMoisFilter)]})`;
+  const periodLabel = palmaresMoisFilter === '' ? '' : ` (${libMois(parseInt(palmaresMoisFilter))})`;
 
   const recordsHTML = `
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.75rem;margin-bottom:1.5rem">
       ${enForme ? `<div class="duo-stat-card" style="border-top:3px solid #16a34a"><div class="duo-stat-label">💪 L'homme en forme${periodLabel}</div><div style="font-size:16px;font-weight:800">${enForme.j}</div><div style="font-size:11px;color:var(--text-soft)">${enForme.ratio}% sur ses ${enForme.n} derniers matchs</div></div>` : ''}
       ${bigWin ? `<div class="duo-stat-card" style="border-top:3px solid #f59e0b"><div class="duo-stat-label">💥 Plus grosse victoire${periodLabel}</div><div style="font-size:13px;font-weight:700">${bigWinLabel}</div><div style="font-size:11px;color:var(--text-soft)">Écart de ${bigWin.gap} buts</div></div>` : ''}
       ${maxStreak && maxStreak.n >= 2 ? `<div class="duo-stat-card" style="border-top:3px solid #dc2626"><div class="duo-stat-label">🔥 Plus longue série${periodLabel}</div><div style="font-size:16px;font-weight:800">${maxStreak.j}</div><div style="font-size:11px;color:var(--text-soft)">${maxStreak.n} victoires d'affilée</div></div>` : ''}
-      ${moisActif && palmaresMoisFilter === '' ? `<div class="duo-stat-card" style="border-top:3px solid #2563eb"><div class="duo-stat-label">📅 Mois le plus actif</div><div style="font-size:16px;font-weight:800">${MOIS_NOMS[moisActif.mois]}</div><div style="font-size:11px;color:var(--text-soft)">${moisActif.n} matchs joués</div></div>` : ''}
+      ${moisActif && palmaresMoisFilter === '' ? `<div class="duo-stat-card" style="border-top:3px solid #2563eb"><div class="duo-stat-label">📅 Mois le plus actif</div><div style="font-size:16px;font-weight:800">${libMois(moisActif.mois)}</div><div style="font-size:11px;color:var(--text-soft)">${moisActif.n} matchs joués</div></div>` : ''}
       ${moisActif && palmaresMoisFilter !== '' ? `<div class="duo-stat-card" style="border-top:3px solid #2563eb"><div class="duo-stat-label">📅 Matchs joués${periodLabel}</div><div style="font-size:16px;font-weight:800">${moisActif.n}</div></div>` : ''}
     </div>`;
 
@@ -1142,7 +1205,7 @@ function renderComparateur() {
     <div style="display:flex;justify-content:space-between;font-weight:800;font-size:15px;margin-bottom:1rem">
       <span style="color:#2563eb">${j1}</span><span style="color:#dc2626">${j2}</span>
     </div>
-    ${bar(s1.v, s2.v, palmaresMoisFilter === '' ? 'Victoires (saison)' : 'Victoires (' + MOIS_NOMS[parseInt(palmaresMoisFilter)] + ')')}
+    ${bar(s1.v, s2.v, palmaresMoisFilter === '' ? 'Victoires (total)' : 'Victoires (' + libMois(parseInt(palmaresMoisFilter)) + ')')}
     ${bar(s1.ratio, s2.ratio, 'Ratio %')}
     ${vs.length ? bar(sVs.v, sVs.d, `Face-à-face (${vs.length} matchs)`) : '<p style="font-size:12px;color:var(--gray-400);text-align:center">Jamais affrontés directement.</p>'}
     ${sEns ? `<p style="font-size:12px;color:var(--text-soft);text-align:center;margin-top:.5rem">🤝 En duo ensemble : ${sEns.v}V – ${sEns.d}D (${sEns.ratio}%) sur ${ensemble.length} matchs</p>` : ''}
@@ -1200,11 +1263,9 @@ function renderHistory() {
 
   const hm = document.getElementById('h-mois');
   hm.innerHTML = '<option value="">Tous les mois</option>';
-  MOIS_NOMS.forEach((m, i) => {
-    if (S().matchs.some(x => x.mois === i)) {
-      const o = document.createElement('option');
-      o.value = i; o.textContent = m; hm.appendChild(o);
-    }
+  periodesAvecMatchs().forEach(p => {
+    const o = document.createElement('option');
+    o.value = p; o.textContent = libMois(p); hm.appendChild(o);
   });
   hm.value = moisFilter;
 
@@ -1217,7 +1278,7 @@ function renderHistory() {
   hj.value = joueurFilter;
 
   let matchs = [...S().matchs].reverse();
-  if (moisFilter !== '') matchs = matchs.filter(m => m.mois === parseInt(moisFilter));
+  if (moisFilter !== '') matchs = matchs.filter(m => m.p === parseInt(moisFilter));
   if (joueurFilter !== '') {
     matchs = matchs.filter(m => currentMode === '1v1'
       ? [m.a1,m.b1].includes(joueurFilter)
@@ -1243,7 +1304,7 @@ function renderHistory() {
         <button onclick="deleteMatch('${m._id}')" style="background:var(--red-light);border:1px solid #fecaca;color:#dc2626;border-radius:6px;padding:3px 8px;font-size:13px;cursor:pointer">×</button>
       </div>` : '';
     return `<div class="match-card">
-      <span class="match-month">${MOIS_COURT[m.mois]}</span>
+      <span class="match-month">${libMoisCourt(m.p)}</span>
       <div class="match-teams">
         <span class="team-names">${teamA}</span>
         <span class="match-score">${scoreA} – ${scoreB}</span>
@@ -1282,8 +1343,8 @@ function openEditModal(id) {
   document.getElementById('edit-form-1v1').style.display = is1v1 ? '' : 'none';
 
   const moisSel = document.getElementById('e-mois');
-  moisSel.innerHTML = MOIS_NOMS.map((n,i) => `<option value="${i}">${n}</option>`).join('');
-  moisSel.value = m.mois;
+  moisSel.innerHTML = optionsPeriodes();
+  moisSel.value = m.p;
   const opts = S().joueurs.map(j => `<option>${j}</option>`).join('');
 
   if (!is1v1) {
@@ -1317,7 +1378,8 @@ function closeEditModal() {
 async function saveEditMatch() {
   const m = S().matchs.find(x => x._id === editingId);
   const is1v1 = m && !m.a2;
-  const mois = parseInt(document.getElementById('e-mois').value);
+  const pEdit = parseInt(document.getElementById('e-mois').value);
+  const mois = moisDe(pEdit), annee = anneeDe(pEdit);
   const date = document.getElementById('e-date').value;
   const msg = document.getElementById('e-msg');
   let matchData;
@@ -1328,13 +1390,13 @@ async function saveEditMatch() {
     const ba=parseInt(document.getElementById('e-ba').value)||0, bb=parseInt(document.getElementById('e-bb').value)||0;
     if (new Set([a1,a2,b1,b2]).size < 4) { msg.textContent='⚠ 4 joueurs différents requis.'; msg.className='save-msg error'; return; }
     if (ba===bb) { msg.textContent='⚠ Pas de match nul.'; msg.className='save-msg error'; return; }
-    matchData = { mois, a1, a2, b1, b2, ba, bb, date };
+    matchData = { mois, annee, a1, a2, b1, b2, ba, bb, date };
   } else {
     const a1=document.getElementById('e-1a').value, b1=document.getElementById('e-1b').value;
     const ba=parseInt(document.getElementById('e-1ba').value)||0, bb=parseInt(document.getElementById('e-1bb').value)||0;
     if (a1===b1) { msg.textContent='⚠ 2 joueurs différents requis.'; msg.className='save-msg error'; return; }
     if (ba===bb) { msg.textContent='⚠ Pas de match nul.'; msg.className='save-msg error'; return; }
-    matchData = { mois, a1, b1, ba, bb, date };
+    matchData = { mois, annee, a1, b1, ba, bb, date };
   }
 
   const btn = document.getElementById('e-save-btn');
@@ -1362,16 +1424,14 @@ window.saveEditMatch = saveEditMatch;
 function renderDuos() {
   const moisFilter = document.getElementById('duo-mois').value;
   const ds = document.getElementById('duo-mois');
-  ds.innerHTML = '<option value="">Toute la saison</option>';
-  MOIS_NOMS.forEach((m, i) => {
-    if (S().matchs.some(x => x.mois === i)) {
-      const o = document.createElement('option');
-      o.value = i; o.textContent = m; ds.appendChild(o);
-    }
+  ds.innerHTML = '<option value="">Depuis le début</option>';
+  periodesAvecMatchs().forEach(p => {
+    const o = document.createElement('option');
+    o.value = p; o.textContent = libMois(p); ds.appendChild(o);
   });
   ds.value = moisFilter;
   let matchs = S().matchs;
-  if (moisFilter !== '') matchs = matchs.filter(m => m.mois === parseInt(moisFilter));
+  if (moisFilter !== '') matchs = matchs.filter(m => m.p === parseInt(moisFilter));
 
   if (currentMode === '1v1') {
     renderFaceAFace(matchs);
@@ -1504,9 +1564,8 @@ window.removeJoueur = removeJoueur;
 
 // ─── Render map ───────────────────────────────────────────────────────────────
 const renders = {
-  general: renderGeneral,
+  classement: renderClassement,
   saisie: renderSaisie,
-  mensuel: () => renderMensuel(activeMois),
   palmares: renderPalmares,
   matchs: renderHistory,
   duos: renderDuos,
