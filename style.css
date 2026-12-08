@@ -1030,3 +1030,59 @@ main {
 }
 .seuil-control input:focus { outline: none; border-color: var(--bonzini-red); box-shadow: 0 0 0 3px rgba(200,16,46,.13); }
 .seuil-control strong { color: var(--bonzini-red); font-weight: 700; }
+
+/* ─── ONGLET CLASSEMENT : ANNÉES + PÉRIODES ─────────────────────── */
+.classement-nav { display: flex; flex-direction: column; gap: .7rem; margin-bottom: 1.25rem; }
+.classement-nav .month-pills { margin-bottom: 0; }
+
+/* Années : barre en bois façon tableau d'affichage, une case par année */
+.year-tabs {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, var(--wood-700), var(--wood-900));
+  box-shadow: inset 0 1px 2px rgba(0,0,0,.35);
+}
+.year-tab {
+  min-width: 68px;
+  padding: 5px 14px 3px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: rgba(255,255,255,.55);
+  font-family: var(--font-display);
+  font-size: 20px;
+  letter-spacing: .06em;
+  line-height: 1.1;
+  cursor: pointer;
+  transition: background .2s, color .2s;
+}
+.year-tab:hover { color: #fff; }
+.year-tab.active { background: var(--bonzini-blue); color: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.35); }
+
+/* Pastille « Année » : bleu Bonzini, séparée des mois (rouges) */
+.month-pill.year-pill {
+  border-color: var(--bonzini-blue);
+  color: var(--bonzini-blue);
+  font-weight: 700;
+  margin-right: 8px;
+  position: relative;
+}
+.month-pill.year-pill::after {
+  content: '';
+  position: absolute;
+  right: -8px; top: 20%; bottom: 20%;
+  width: 1px;
+  background: var(--gray-300);
+}
+.month-pill.year-pill:hover { border-color: var(--bonzini-blue-light); color: var(--bonzini-blue-light); }
+.month-pill.year-pill.active {
+  background: linear-gradient(135deg, var(--bonzini-blue-light), var(--bonzini-blue));
+  border-color: transparent;
+  color: #fff;
+  box-shadow: 0 2px 8px rgba(29,43,80,.35);
+}
+[data-theme="dark"] .month-pill.year-pill:not(.active) { border-color: #6f86c4; color: #a9bbe8; }
+.year-tab:focus-visible, .month-pill:focus-visible { outline: 2px solid var(--bonzini-red); outline-offset: 2px; }
