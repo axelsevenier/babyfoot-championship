@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=110">
+  <link rel="stylesheet" href="style.css?v=111">
 </head>
 <body>
 
@@ -58,7 +58,7 @@
         <span class="logo">⚽</span>
         <div>
           <h1>Championnat Babyfoot</h1>
-          <p class="season-label">Saison 2026</p>
+          <p class="season-label" id="season-label">Saison 2026</p>
         </div>
       </div>
       <!-- SÉLECTEUR DE MODE -->
@@ -70,9 +70,8 @@
         <button class="theme-toggle" id="theme-toggle" onclick="toggleTheme()" title="Mode sombre">🌙</button>
       </div>
       <nav id="main-nav">
-        <button class="nav-btn" data-page="general"><span class="nav-icon">🏆</span><span>Classement</span></button>
+        <button class="nav-btn active" data-page="classement"><span class="nav-icon">🏆</span><span>Classement</span></button>
         <button class="nav-btn" data-page="saisie"><span class="nav-icon">➕</span><span>Saisir</span></button>
-        <button class="nav-btn active" data-page="mensuel"><span class="nav-icon">📅</span><span>Mois</span></button>
         <button class="nav-btn" data-page="palmares"><span class="nav-icon">🎖️</span><span>Palmarès</span></button>
         <button class="nav-btn" data-page="matchs"><span class="nav-icon">📋</span><span>Matchs</span></button>
         <button class="nav-btn" data-page="duos" id="nav-duos"><span class="nav-icon">🤝</span><span id="nav-duos-label">Duos</span></button>
@@ -97,35 +96,50 @@
 
   <main id="main-swipe">
 
-    <!-- PAGE CLASSEMENT GÉNÉRAL -->
-    <section id="page-general" class="page">
+    <!-- PAGE CLASSEMENT (mois + année) -->
+    <section id="page-classement" class="page active">
       <div class="page-header">
-        <h2>Classement général</h2>
-        <span class="page-sub" id="general-sub">Cumul toute la saison · min. 10 matchs pour figurer dans le haut du tableau</span>
+        <h2 id="classement-title">Classement</h2>
+        <span class="page-sub" id="classement-sub"></span>
         <button class="btn btn-primary" onclick="showPage('saisie')" style="margin-left:auto;padding:7px 16px;font-size:13px">➕ Match</button>
       </div>
-      <div class="seuil-control" id="seuil-control-gen">
-        <label for="seuil-pct-gen">Seuil général</label>
-        <input type="number" id="seuil-pct-gen" min="0" max="100" step="5" inputmode="numeric" onchange="setSeuilPourcentGeneral(this.value)">
-        <span>% des matchs du joueur médian · commun à tous</span>
-        <strong id="seuil-result-gen"></strong>
+      <div class="classement-nav">
+        <div class="year-tabs" id="year-tabs" role="tablist" aria-label="Année"></div>
+        <div class="month-pills" id="month-pills" role="tablist" aria-label="Période"></div>
       </div>
-      <div class="podium-row" id="podium-row"></div>
-      <div class="card">
-        <table class="ranking-table" id="table-general">
-          <thead>
-            <tr>
-              <th class="col-rank">Rang</th>
-              <th id="th-joueur">Joueur</th>
-              <th class="col-num sortable" data-sort="v" onclick="sortBy('v')">V ↕</th>
-              <th class="col-num sortable" data-sort="d" onclick="sortBy('d')">D ↕</th>
-              <th class="col-num sortable" data-sort="matchs" onclick="sortBy('matchs')">Matchs ↕</th>
-              <th class="col-num sortable" data-sort="diff" onclick="sortBy('diff')">Diff. ↕</th>
-              <th class="col-num sortable active-sort" data-sort="ratio" onclick="sortBy('ratio')">Ratio ↕</th>
-            </tr>
-          </thead>
-          <tbody id="tbody-general"></tbody>
-        </table>
+      <div id="vue-mois">
+        <div class="seuil-control">
+          <label for="seuil-pct" id="seuil-label">Seuil du mois</label>
+          <input type="number" id="seuil-pct" min="0" max="100" step="5" inputmode="numeric" onchange="setSeuilPourcent(this.value)">
+          <span>% des matchs du joueur médian · commun à tous</span>
+          <strong id="seuil-result"></strong>
+        </div>
+        <div id="mensuel-content"></div>
+      </div>
+      <div id="vue-annee" style="display:none">
+        <div class="seuil-control" id="seuil-control-gen">
+          <label for="seuil-pct-gen">Seuil de l’année</label>
+          <input type="number" id="seuil-pct-gen" min="0" max="100" step="5" inputmode="numeric" onchange="setSeuilPourcentGeneral(this.value)">
+          <span>% des matchs du joueur médian · commun à tous</span>
+          <strong id="seuil-result-gen"></strong>
+        </div>
+        <div class="podium-row" id="podium-row"></div>
+        <div class="card">
+          <table class="ranking-table" id="table-general">
+            <thead>
+              <tr>
+                <th class="col-rank">Rang</th>
+                <th id="th-joueur">Joueur</th>
+                <th class="col-num sortable" data-sort="v" onclick="sortBy('v')">V ↕</th>
+                <th class="col-num sortable" data-sort="d" onclick="sortBy('d')">D ↕</th>
+                <th class="col-num sortable" data-sort="matchs" onclick="sortBy('matchs')">Matchs ↕</th>
+                <th class="col-num sortable" data-sort="diff" onclick="sortBy('diff')">Diff. ↕</th>
+                <th class="col-num sortable active-sort" data-sort="ratio" onclick="sortBy('ratio')">Ratio ↕</th>
+              </tr>
+            </thead>
+            <tbody id="tbody-general"></tbody>
+          </table>
+        </div>
       </div>
     </section>
 
@@ -214,19 +228,6 @@
           <span id="s-msg" class="save-msg"></span>
         </div>
       </div>
-    </section>
-
-    <!-- PAGE MENSUEL -->
-    <section id="page-mensuel" class="page active">
-      <div class="page-header"><h2>Classements mensuels</h2><span class="page-sub" id="mensuel-sub">Seuil : % des matchs du joueur médian du mois</span></div>
-      <div class="month-pills" id="month-pills"></div>
-      <div class="seuil-control">
-        <label for="seuil-pct" id="seuil-label">Seuil du mois</label>
-        <input type="number" id="seuil-pct" min="0" max="100" step="5" inputmode="numeric" onchange="setSeuilPourcent(this.value)">
-        <span>% des matchs du joueur médian · commun à tous</span>
-        <strong id="seuil-result"></strong>
-      </div>
-      <div id="mensuel-content"></div>
     </section>
 
     <!-- PAGE PALMARÈS -->
@@ -345,6 +346,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=110"></script>
+  <script src="app.js?v=111"></script>
 </body>
 </html>
