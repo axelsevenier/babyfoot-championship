@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=111">
+  <link rel="stylesheet" href="style.css?v=112">
 </head>
 <body>
 
@@ -111,7 +111,7 @@
         <div class="seuil-control">
           <label for="seuil-pct" id="seuil-label">Seuil du mois</label>
           <input type="number" id="seuil-pct" min="0" max="100" step="5" inputmode="numeric" onchange="setSeuilPourcent(this.value)">
-          <span>% des matchs du joueur médian · commun à tous</span>
+          <span>% des matchs du joueur médian (hors joueurs à 3 matchs ou moins) · commun à tous</span>
           <strong id="seuil-result"></strong>
         </div>
         <div id="mensuel-content"></div>
@@ -120,7 +120,7 @@
         <div class="seuil-control" id="seuil-control-gen">
           <label for="seuil-pct-gen">Seuil de l’année</label>
           <input type="number" id="seuil-pct-gen" min="0" max="100" step="5" inputmode="numeric" onchange="setSeuilPourcentGeneral(this.value)">
-          <span>% des matchs du joueur médian · commun à tous</span>
+          <span>% des matchs du joueur médian (hors joueurs à 3 matchs ou moins) · commun à tous</span>
           <strong id="seuil-result-gen"></strong>
         </div>
         <div class="podium-row" id="podium-row"></div>
@@ -141,6 +141,7 @@
           </table>
         </div>
       </div>
+      <div id="classement-stats"></div>
     </section>
 
     <!-- PAGE SAISIE -->
@@ -346,6 +347,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=111"></script>
+  <script src="app.js?v=112"></script>
 </body>
 </html>
