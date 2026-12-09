@@ -1066,35 +1066,9 @@ function blocMarquants(ms) {
     `</div>`;
 }
 
-// ── Joueurs : forme, progression, séries, assiduité
-function blocJoueurs(ms, classes) {
+// ── Séries de victoires et de défaites
+function blocJoueurs(ms) {
   const actifs = [...new Set(ms.flatMap(joueursDe))];
-
-  // En forme : meilleur bilan sur ses 5 derniers matchs (il faut en avoir joué 5)
-  let forme = null;
-  actifs.forEach(j => {
-    const dern = ms.filter(m => equipeDe(m, j) >= 0).slice(-5);
-    if (dern.length < 5) return;
-    const st = calcStats(dern, j), tot = calcStats(ms, j);
-    if (!forme || st.v > forme.v || (st.v === forme.v && (st.diff > forme.diff || (st.diff === forme.diff && tot.ratio > forme.tot))))
-      forme = { j, v: st.v, d: st.d, diff: st.diff, tot: tot.ratio };
-  });
-
-  // Meilleure progression : places gagnées entre le classement après le premier tiers des matchs et le classement actuel,
-  // calculées entre les joueurs classés qui avaient déjà joué à ce moment-là.
-  let prog = null, progPossible = false;
-  if (ms.length >= 12 && classes.length >= 3) {
-    const avant = defaultRanking(ms.slice(0, Math.ceil(ms.length / 3)), classes, 1).map(r => r.j);
-    if (avant.length >= 3) {
-      progPossible = true;
-      const apres = defaultRanking(ms, avant, 0).map(r => r.j);
-      avant.forEach((j, i) => {
-        const a = apres.indexOf(j), gain = i - a;
-        if (!prog || gain > prog.gain || (gain === prog.gain && a + 1 < prog.apres)) prog = { j, gain, avant: i + 1, apres: a + 1 };
-      });
-    }
-  }
-
   // Séries les plus longues de la période
   const series = {};
   actifs.forEach(j => {
@@ -1108,26 +1082,9 @@ function blocJoueurs(ms, classes) {
   const serieMax = cle => { const max = Math.max(0, ...actifs.map(j => series[j][cle])); return { max, js: actifs.filter(j => series[j][cle] === max) }; };
   const sv = serieMax('mw'), sd = serieMax('ml');
   const noms = a => a.length > 3 ? a.slice(0, 3).map(stEsc).join(', ') + '…' : a.map(stEsc).join(', ');
-
-  // Le plus assidu : le plus de jours de présence, puis le plus de matchs
-  const jourDe = {};
-  ms.forEach(m => { if (!m.date) return; joueursDe(m).forEach(j => { (jourDe[j] = jourDe[j] || new Set()).add(m.date); }); });
-  const aDesJours = Object.keys(jourDe).length > 0;
-  let assidu = null;
-  actifs.forEach(j => {
-    const jours = aDesJours ? (jourDe[j] ? jourDe[j].size : 0) : 0, n = calcStats(ms, j).matchs;
-    if (!assidu || jours > assidu.jours || (jours === assidu.jours && n > assidu.n)) assidu = { j, jours, n };
-  });
-
-  const progOk = prog && prog.gain > 0;
   return `<div class="duo-stats-grid">` +
-    stCarte('En forme', forme ? stEsc(forme.j) : '—', forme ? `${forme.v}V – ${forme.d}D sur ses 5 derniers matchs` : 'Il faut 5 matchs joués', { texte: true }) +
-    stCarte('Meilleure progression', progOk ? stEsc(prog.j) : '—',
-      progOk ? `${rangFr(prog.avant)} → ${rangFr(prog.apres)} (+${prog.gain} place${prog.gain > 1 ? 's' : ''})` : progPossible ? 'Aucun changement de rang' : 'Pas assez de matchs',
-      { texte: true, titre: 'Places gagnées depuis le classement après le premier tiers des matchs de la période' }) +
     stCarte('Série de victoires', sv.max >= 2 ? sv.max : '—', sv.max >= 2 ? noms(sv.js) : '') +
     stCarte('Série de défaites', sd.max >= 2 ? sd.max : '—', sd.max >= 2 ? noms(sd.js) : '') +
-    stCarte('Le plus assidu', assidu ? stEsc(assidu.j) : '—', assidu ? (aDesJours ? `${assidu.jours} jour${assidu.jours > 1 ? 's' : ''} · ${assidu.n} matchs` : `${assidu.n} matchs`) : '', { texte: true }) +
     `</div>`;
 }
 
@@ -1161,11 +1118,18 @@ function blocDuos(ms) {
     html += `<div class="duo-stats-grid">` +
       (plusJoue ? stCarte('Duo le plus joué', `${stEsc(plusJoue.a)} & ${stEsc(plusJoue.b)}`, `${plusJoue.n} matchs · ${pctDe(plusJoue.v, plusJoue.n)} % de victoires`, { texte: true }) : '') +
       `</div>`;
-    html += `<div class="card stats-liste"><div class="stats-liste-tete"><strong>Meilleurs duos</strong><span>au moins ${minDuo} matchs ensemble</span></div>` +
-      (eligibles.length
-        ? eligibles.slice(0, 3).map((x, i) => `<div class="stats-ligne"><span class="stats-rang">${['🥇', '🥈', '🥉'][i]}</span><span class="stats-nom">${stEsc(x.a)} & ${stEsc(x.b)}<small class="stats-detail">${x.v}V – ${x.d}D · ${x.n} matchs</small></span><strong>${x.ratio} %</strong></div>`).join('')
-        : `<div class="stats-vide">Aucun duo n’a encore ${minDuo} matchs ensemble sur cette période.</div>`) +
-      `</div>`;
+    // 5 meilleurs et 5 pires ; avec moins de 10 duos éligibles on coupe en deux pour qu'aucun duo ne figure dans les deux listes
+    const nb = eligibles.length;
+    const nbMeilleurs = Math.min(5, Math.ceil(nb / 2)), nbPires = Math.min(5, Math.floor(nb / 2));
+    const meilleurs = eligibles.slice(0, nbMeilleurs);
+    const pires = eligibles.slice(nb - nbPires).reverse(); // le pire en premier
+    const ligneDuo = (x, rang) => `<div class="stats-ligne"><span class="stats-rang">${rang}</span><span class="stats-nom">${stEsc(x.a)} & ${stEsc(x.b)}<small class="stats-detail">${x.v}V – ${x.d}D · ${x.n} matchs</small></span><strong>${x.ratio} %</strong></div>`;
+    const listeDuos = (titre, items, rangs, vide) =>
+      `<div class="card stats-liste"><div class="stats-liste-tete"><strong>${titre}</strong><span>au moins ${minDuo} matchs ensemble</span></div>` +
+      (items.length ? items.map((x, i) => ligneDuo(x, rangs[i])).join('') : `<div class="stats-vide">${vide}</div>`) + `</div>`;
+    const vide = `Aucun duo n’a encore ${minDuo} matchs ensemble sur cette période.`;
+    html += listeDuos('Meilleurs duos', meilleurs, ['🥇', '🥈', '🥉', '4', '5'], vide);
+    html += listeDuos('Pires duos', pires, ['1', '2', '3', '4', '5'], vide);
   } else {
     const plusJoue = [...liste].sort((a, b) => b.n - a.n)[0];
     if (plusJoue) html += `<div class="duo-stats-grid">` +
@@ -1225,8 +1189,8 @@ function blocTitresMois(ms) {
 
 // ── Évolution : ratio cumulé de chaque joueur (match par match sur un mois, mois par mois sur l'année)
 const COURBE_MIN_MATCHS = 3; // un ratio sur 1 ou 2 matchs ne veut rien dire : la courbe démarre au 3e match du joueur
-function donneesCourbe(ms, annuel) {
-  const actifs = [...new Set(ms.flatMap(joueursDe))];
+function donneesCourbe(ms, annuel, classes) {
+  const actifs = [...new Set(ms.flatMap(joueursDe))].filter(j => classes.includes(j)); // seulement les joueurs classés
   const xs = annuel ? [...new Set(ms.map(m => m.p))].sort((a, b) => a - b) : ms.map((m, i) => i);
   const labelX = annuel ? xs.map(p => MOIS_COURT[moisDe(p)]) : xs.map(i => String(i + 1));
   const series = actifs.map(j => {
@@ -1259,7 +1223,7 @@ function dessinerCourbe() {
   leg.innerHTML = D.series.map(s =>
     `<button type="button" class="evo-chip ${courbeMasquee.has(s.j) ? 'off' : ''}" data-j="${stEsc(s.j)}" aria-pressed="${!courbeMasquee.has(s.j)}">` +
     `<span class="evo-cle" style="background:var(--ec${s.slot})"></span>${stEsc(s.j)}${s.fin !== null ? ` <span class="evo-fin">${s.fin} %</span>` : ''}</button>`).join('') +
-    (D.ignores ? `<span class="evo-note">+${D.ignores} joueur${D.ignores > 1 ? 's' : ''} non affiché${D.ignores > 1 ? 's' : ''} (moins de matchs)</span>` : '');
+    (D.ignores ? `<span class="evo-note">+${D.ignores} joueur${D.ignores > 1 ? 's' : ''} classé${D.ignores > 1 ? 's' : ''} non affiché${D.ignores > 1 ? 's' : ''} (8 courbes au plus)</span>` : '');
   leg.querySelectorAll('.evo-chip').forEach(b => b.addEventListener('click', () => {
     const j = b.dataset.j; courbeMasquee.has(j) ? courbeMasquee.delete(j) : courbeMasquee.add(j); dessinerCourbe();
   }));
@@ -1340,13 +1304,13 @@ window.addEventListener('resize', () => {
   }, 150);
 });
 
-function blocCourbe(ms, annuel) {
-  courbeData = donneesCourbe(ms, annuel);
+function blocCourbe(ms, annuel, classes) {
+  courbeData = donneesCourbe(ms, annuel, classes);
   if (courbeData.xs.length < 2 || !courbeData.series.length) {
     courbeData = null;
     return `<div class="card stats-liste"><div class="stats-vide">${annuel ? 'La courbe apparaîtra dès que deux mois auront été joués.' : 'La courbe apparaîtra dès que des joueurs auront 3 matchs et que la période comptera plusieurs matchs.'}</div></div>`;
   }
-  return `<div class="card evo-wrap"><div class="stats-liste-tete"><strong>Ratio de victoires cumulé</strong><span>${annuel ? 'à la fin de chaque mois' : 'après chaque match'} · à partir de 3 matchs joués</span></div>` +
+  return `<div class="card evo-wrap"><div class="stats-liste-tete"><strong>Ratio de victoires cumulé</strong><span>${annuel ? 'à la fin de chaque mois' : 'après chaque match'} · joueurs classés uniquement</span></div>` +
     `<div class="evo-legend" id="evo-legend"></div><div class="evo-plot" id="evo-plot"></div></div>`;
 }
 
@@ -1366,9 +1330,9 @@ function renderStatsPeriode() {
     stTitre('Activité') + blocActivite(ms) +
     (annuel ? stTitre('Vainqueurs des mois') + blocTitresMois(ms) : '') +
     stTitre('Matchs marquants') + blocMarquants(ms) +
-    stTitre('Joueurs') + blocJoueurs(ms, derniersClasses) +
+    stTitre('Séries') + blocJoueurs(ms) +
     stTitre(currentMode === '2v2' ? 'Duos' : 'Face-à-face') + blocDuos(ms) +
-    stTitre('Évolution') + blocCourbe(ms, annuel);
+    stTitre('Évolution') + blocCourbe(ms, annuel, derniersClasses);
   dessinerCourbe();
 }
 
