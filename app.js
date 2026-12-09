@@ -377,10 +377,12 @@ async function reloadSeuils() {
   if (activePage === 'palmares') renderPalmares();
 }
 
+// Les joueurs à 3 matchs ou moins ne comptent pas dans la médiane : il faut au moins 4 matchs.
+const MIN_MATCHS_MEDIANE = 4;
 function seuilDynamique(matchs, pourcent) {
   const joueursM = [...new Set(matchs.flatMap(m => m.a2 ? [m.a1, m.a2, m.b1, m.b2] : [m.a1, m.b1]))];
-  if (!joueursM.length) return { seuil: 3, mediane: 0 };
-  const n = joueursM.map(j => calcStats(matchs, j).matchs).sort((a, b) => a - b);
+  const n = joueursM.map(j => calcStats(matchs, j).matchs).filter(x => x >= MIN_MATCHS_MEDIANE).sort((a, b) => a - b);
+  if (!n.length) return { seuil: 3, mediane: 0 };
   const mi = Math.floor(n.length / 2);
   const mediane = n.length % 2 ? n[mi] : (n[mi - 1] + n[mi]) / 2;
   return { seuil: Math.max(3, Math.ceil(pourcent / 100 * mediane)), mediane };
@@ -498,7 +500,7 @@ function renderAnnuel() {
   if (resGen) resGen.textContent = dynamique ? `→ ${SEUIL_GEN} matchs minimum` : '';
   const subGen = document.getElementById('classement-sub');
   if (subGen) subGen.textContent = dynamique
-    ? `Cumul de l’année ${classAnnee} · seuil actuel : ${SEUIL_GEN} matchs (${seuilPourcent} % de la médiane, ${String(mediane).replace('.', ',')} matchs)`
+    ? `Cumul de l’année ${classAnnee} · seuil actuel : ${SEUIL_GEN} matchs (${seuilPourcent} % de la médiane, ${String(mediane).replace('.', ',')} matchs · joueurs à 4 matchs ou plus)`
     : subGenFixe();
 
   if (!matchsAn.length) {
@@ -518,6 +520,7 @@ function renderAnnuel() {
     nonQualifies = [];
     if (subGen) subGen.textContent = `Classement provisoire : personne n'a encore ${SEUIL_GEN} matchs`;
   }
+  derniersClasses = qualifies.map(r => r.j);
   const rows = [...qualifies, ...nonQualifies];
   const top3 = qualifies.slice(0, 3);
   const medals = ['🥇','🥈','🥉'];
@@ -907,7 +910,9 @@ function renderClassement() {
   document.getElementById('classement-title').textContent = annuel
     ? `Classement ${classAnnee}`
     : `${MOIS_NOMS[classVue]} ${classAnnee}`;
+  derniersClasses = [];
   if (annuel) renderAnnuel(); else renderMensuel(periode(classAnnee, classVue));
+  renderStatsPeriode();
 }
 window.renderClassement = renderClassement;
 function setClassAnnee(a) { classAnnee = a; renderClassement(); }
@@ -939,7 +944,7 @@ function renderMensuel(p) {
   const { seuil: SEUIL_MOIS, mediane } = seuilDynamique(matchsMois, seuilPourcent);
   const subLabel = document.getElementById('classement-sub');
   if (subLabel) subLabel.textContent =
-    `Seuil actuel : ${SEUIL_MOIS} matchs (${seuilPourcent} % de la médiane du mois, ${String(mediane).replace('.', ',')} matchs)`;
+    `Seuil actuel : ${SEUIL_MOIS} matchs (${seuilPourcent} % de la médiane du mois, ${String(mediane).replace('.', ',')} matchs · joueurs à 4 matchs ou plus)`;
   const seuilRes = document.getElementById('seuil-result');
   if (seuilRes) seuilRes.textContent = `→ ${SEUIL_MOIS} matchs minimum`;
 
@@ -954,6 +959,7 @@ function renderMensuel(p) {
     nonQualifies = [];
     if (subLabel) subLabel.textContent = `Classement provisoire : personne n'a encore ${SEUIL_MOIS} matchs`;
   }
+  derniersClasses = qualifies.map(r => r.j);
   const ranked = [...qualifies, ...nonQualifies];
   const medals = ['🥇','🥈','🥉'];
   const joueursMois = joueursMoisAll;
@@ -993,6 +999,378 @@ function renderMensuel(p) {
     </div>`;
 }
 window.renderMensuel = renderMensuel;
+
+// ─── Statistiques de la période (sous le classement) ──────────────────────────
+// Reprennent la période affichée : un mois, ou l'année entière.
+let derniersClasses = [];   // joueurs classés (au-dessus du seuil) dans le classement affiché
+let courbeMasquee = new Set(); // joueurs masqués sur la courbe (puces cliquables)
+let courbeCle = '';         // période + mode de la courbe : on réinitialise les puces quand elle change
+let courbeData = null;
+
+const stEsc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const joueursDe = m => m.a2 ? [m.a1, m.a2, m.b1, m.b2] : [m.a1, m.b1];
+const equipesDe = m => m.a2 ? [[m.a1, m.a2], [m.b1, m.b2]] : [[m.a1], [m.b1]];
+const equipeDe = (m, j) => equipesDe(m).findIndex(e => e.includes(j));
+const gagneur = m => m.ba > m.bb ? 0 : 1;
+const fr1 = x => String(Math.round(x * 10) / 10).replace('.', ',');
+const pctDe = (v, n) => n ? Math.round(v / n * 100) : 0;
+const rangFr = n => n === 1 ? '1er' : n + 'e';
+const jourCourt = d => { try { return new Date(d + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }); } catch (e) { return d; } };
+
+// Minimum de matchs pour qu'un duo (ou un adversaire) compte dans un « meilleur / pire » :
+// la moitié de la médiane de ceux qui ont au moins 4 matchs, et jamais moins de 4.
+// Évite qu'un duo à 2-3 matchs, forcément plus facile à garder à 100 %, passe devant des duos à 15 matchs.
+const MIN_MATCHS_STAT = 4;
+function minimumRelatif(counts) {
+  const n = counts.filter(x => x >= MIN_MATCHS_STAT).sort((a, b) => a - b);
+  if (!n.length) return MIN_MATCHS_STAT;
+  const mi = Math.floor(n.length / 2);
+  const med = n.length % 2 ? n[mi] : (n[mi - 1] + n[mi]) / 2;
+  return Math.max(MIN_MATCHS_STAT, Math.ceil(med / 2));
+}
+
+const stTitre = t => `<h3 class="stats-titre">${t}</h3>`;
+const stCarte = (label, valeur, sous = '', o = {}) =>
+  `<div class="duo-stat-card stat-card"${o.titre ? ` title="${stEsc(o.titre)}"` : ''}><div class="duo-stat-label">${label}</div>` +
+  `<div class="${o.texte ? 'stat-text' : 'duo-stat-value'}">${valeur}</div>${sous ? `<div class="stat-sub">${sous}</div>` : ''}</div>`;
+
+// ── Activité
+function blocActivite(ms) {
+  const parJour = {};
+  ms.forEach(m => { if (m.date) parJour[m.date] = (parJour[m.date] || 0) + 1; });
+  const jours = Object.entries(parJour);
+  const nbDates = jours.reduce((s, [, n]) => s + n, 0);
+  // Jour le plus chargé ; à égalité, le plus récent
+  const top = [...jours].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? 1 : -1))[0];
+  const buts = ms.reduce((s, m) => s + m.ba + m.bb, 0);
+  return `<div class="duo-stats-grid">` +
+    stCarte('Matchs joués', ms.length) +
+    stCarte('Jours de jeu', jours.length || '—', jours.length ? `${fr1(nbDates / jours.length)} matchs par jour` : 'Dates non renseignées') +
+    stCarte('Jour le plus chargé', top ? jourCourt(top[0]) : '—', top ? `${top[1]} matchs` : '', { texte: true }) +
+    stCarte('Buts marqués', buts, `${fr1(buts / ms.length)} par match`) +
+    `</div>`;
+}
+
+// ── Matchs marquants
+function blocMarquants(ms) {
+  let gros = null;
+  ms.forEach(m => { const e = Math.abs(m.ba - m.bb); if (!gros || e >= gros.e) gros = { m, e }; }); // à égalité, le plus récent
+  const g = gros.m, w = gagneur(g), eq = equipesDe(g);
+  const verbe = eq[w].length > 1 ? 'battent' : 'bat';
+  const serres = ms.filter(m => Math.abs(m.ba - m.bb) === 1);
+  const dix9 = serres.filter(m => Math.max(m.ba, m.bb) === 10).length;
+  return `<div class="duo-stats-grid">` +
+    stCarte('Plus gros écart', `${Math.max(g.ba, g.bb)} – ${Math.min(g.ba, g.bb)}`,
+      `${stEsc(eq[w].join(' & '))} ${verbe} ${stEsc(eq[1 - w].join(' & '))}${g.date ? ' · ' + jourCourt(g.date) : ''}`) +
+    stCarte('Matchs à 1 but d’écart', serres.length, `dont ${dix9} en 10-9`) +
+    `</div>`;
+}
+
+// ── Joueurs : forme, progression, séries, assiduité
+function blocJoueurs(ms, classes) {
+  const actifs = [...new Set(ms.flatMap(joueursDe))];
+
+  // En forme : meilleur bilan sur ses 5 derniers matchs (il faut en avoir joué 5)
+  let forme = null;
+  actifs.forEach(j => {
+    const dern = ms.filter(m => equipeDe(m, j) >= 0).slice(-5);
+    if (dern.length < 5) return;
+    const st = calcStats(dern, j), tot = calcStats(ms, j);
+    if (!forme || st.v > forme.v || (st.v === forme.v && (st.diff > forme.diff || (st.diff === forme.diff && tot.ratio > forme.tot))))
+      forme = { j, v: st.v, d: st.d, diff: st.diff, tot: tot.ratio };
+  });
+
+  // Meilleure progression : places gagnées entre le classement après le premier tiers des matchs et le classement actuel,
+  // calculées entre les joueurs classés qui avaient déjà joué à ce moment-là.
+  let prog = null, progPossible = false;
+  if (ms.length >= 12 && classes.length >= 3) {
+    const avant = defaultRanking(ms.slice(0, Math.ceil(ms.length / 3)), classes, 1).map(r => r.j);
+    if (avant.length >= 3) {
+      progPossible = true;
+      const apres = defaultRanking(ms, avant, 0).map(r => r.j);
+      avant.forEach((j, i) => {
+        const a = apres.indexOf(j), gain = i - a;
+        if (!prog || gain > prog.gain || (gain === prog.gain && a + 1 < prog.apres)) prog = { j, gain, avant: i + 1, apres: a + 1 };
+      });
+    }
+  }
+
+  // Séries les plus longues de la période
+  const series = {};
+  actifs.forEach(j => {
+    let w = 0, l = 0, mw = 0, ml = 0;
+    ms.forEach(m => {
+      const e = equipeDe(m, j); if (e < 0) return;
+      if (gagneur(m) === e) { w++; l = 0; if (w > mw) mw = w; } else { l++; w = 0; if (l > ml) ml = l; }
+    });
+    series[j] = { mw, ml };
+  });
+  const serieMax = cle => { const max = Math.max(0, ...actifs.map(j => series[j][cle])); return { max, js: actifs.filter(j => series[j][cle] === max) }; };
+  const sv = serieMax('mw'), sd = serieMax('ml');
+  const noms = a => a.length > 3 ? a.slice(0, 3).map(stEsc).join(', ') + '…' : a.map(stEsc).join(', ');
+
+  // Le plus assidu : le plus de jours de présence, puis le plus de matchs
+  const jourDe = {};
+  ms.forEach(m => { if (!m.date) return; joueursDe(m).forEach(j => { (jourDe[j] = jourDe[j] || new Set()).add(m.date); }); });
+  const aDesJours = Object.keys(jourDe).length > 0;
+  let assidu = null;
+  actifs.forEach(j => {
+    const jours = aDesJours ? (jourDe[j] ? jourDe[j].size : 0) : 0, n = calcStats(ms, j).matchs;
+    if (!assidu || jours > assidu.jours || (jours === assidu.jours && n > assidu.n)) assidu = { j, jours, n };
+  });
+
+  const progOk = prog && prog.gain > 0;
+  return `<div class="duo-stats-grid">` +
+    stCarte('En forme', forme ? stEsc(forme.j) : '—', forme ? `${forme.v}V – ${forme.d}D sur ses 5 derniers matchs` : 'Il faut 5 matchs joués', { texte: true }) +
+    stCarte('Meilleure progression', progOk ? stEsc(prog.j) : '—',
+      progOk ? `${rangFr(prog.avant)} → ${rangFr(prog.apres)} (+${prog.gain} place${prog.gain > 1 ? 's' : ''})` : progPossible ? 'Aucun changement de rang' : 'Pas assez de matchs',
+      { texte: true, titre: 'Places gagnées depuis le classement après le premier tiers des matchs de la période' }) +
+    stCarte('Série de victoires', sv.max >= 2 ? sv.max : '—', sv.max >= 2 ? noms(sv.js) : '') +
+    stCarte('Série de défaites', sd.max >= 2 ? sd.max : '—', sd.max >= 2 ? noms(sd.js) : '') +
+    stCarte('Le plus assidu', assidu ? stEsc(assidu.j) : '—', assidu ? (aDesJours ? `${assidu.jours} jour${assidu.jours > 1 ? 's' : ''} · ${assidu.n} matchs` : `${assidu.n} matchs`) : '', { texte: true }) +
+    `</div>`;
+}
+
+// ── Duos (2v2) / face-à-face (1v1) + bête noire de chaque joueur
+function blocDuos(ms) {
+  const duo = {};
+  ms.forEach(m => {
+    if (m.a2) {
+      equipesDe(m).forEach((e, i) => {
+        const cle = [...e].sort().join('|');
+        const x = duo[cle] = duo[cle] || { a: [...e].sort()[0], b: [...e].sort()[1], v: 0, d: 0, diff: 0, n: 0 };
+        x.n++; if (gagneur(m) === i) x.v++; else x.d++;
+        x.diff += i === 0 ? m.ba - m.bb : m.bb - m.ba;
+      });
+    } else {
+      const [p, q] = [m.a1, m.b1].sort();
+      const x = duo[p + '|' + q] = duo[p + '|' + q] || { a: p, b: q, va: 0, vb: 0, n: 0 };
+      x.n++;
+      const gagnant = gagneur(m) === 0 ? m.a1 : m.b1;
+      if (gagnant === p) x.va++; else x.vb++;
+    }
+  });
+  const liste = Object.values(duo);
+  let html = '';
+
+  if (currentMode === '2v2') {
+    const minDuo = minimumRelatif(liste.map(x => x.n));
+    const plusJoue = [...liste].sort((a, b) => b.n - a.n || pctDe(b.v, b.n) - pctDe(a.v, a.n))[0];
+    const eligibles = liste.filter(x => x.n >= minDuo).map(x => ({ ...x, ratio: pctDe(x.v, x.n) }))
+      .sort((a, b) => b.ratio - a.ratio || b.diff - a.diff || b.n - a.n);
+    html += `<div class="duo-stats-grid">` +
+      (plusJoue ? stCarte('Duo le plus joué', `${stEsc(plusJoue.a)} & ${stEsc(plusJoue.b)}`, `${plusJoue.n} matchs · ${pctDe(plusJoue.v, plusJoue.n)} % de victoires`, { texte: true }) : '') +
+      `</div>`;
+    html += `<div class="card stats-liste"><div class="stats-liste-tete"><strong>Meilleurs duos</strong><span>au moins ${minDuo} matchs ensemble</span></div>` +
+      (eligibles.length
+        ? eligibles.slice(0, 3).map((x, i) => `<div class="stats-ligne"><span class="stats-rang">${['🥇', '🥈', '🥉'][i]}</span><span class="stats-nom">${stEsc(x.a)} & ${stEsc(x.b)}<small class="stats-detail">${x.v}V – ${x.d}D · ${x.n} matchs</small></span><strong>${x.ratio} %</strong></div>`).join('')
+        : `<div class="stats-vide">Aucun duo n’a encore ${minDuo} matchs ensemble sur cette période.</div>`) +
+      `</div>`;
+  } else {
+    const plusJoue = [...liste].sort((a, b) => b.n - a.n)[0];
+    if (plusJoue) html += `<div class="duo-stats-grid">` +
+      stCarte('Duel le plus disputé', `${stEsc(plusJoue.a)} – ${stEsc(plusJoue.b)}`, `${plusJoue.n} matchs · ${plusJoue.va} – ${plusJoue.vb}`, { texte: true }) + `</div>`;
+  }
+
+  // Bête noire : l'adversaire contre qui le joueur gagne le moins, avec un minimum de matchs face à face
+  const vs = {};
+  const ajoute = (j, o, gagne) => {
+    const e = ((vs[j] = vs[j] || {})[o] = vs[j][o] || { v: 0, d: 0, n: 0 });
+    e.n++; if (gagne) e.v++; else e.d++;
+  };
+  ms.forEach(m => {
+    const [eA, eB] = equipesDe(m), w = gagneur(m);
+    eA.forEach(j => eB.forEach(o => { ajoute(j, o, w === 0); ajoute(o, j, w === 1); }));
+  });
+  const tousN = []; Object.values(vs).forEach(o => Object.values(o).forEach(e => tousN.push(e.n)));
+  const minOpp = minimumRelatif(tousN);
+  const ordre = defaultRanking(ms, [...new Set(ms.flatMap(joueursDe))], 1).map(r => r.j);
+  const lignes = ordre.map(j => {
+    const cands = Object.entries(vs[j] || {}).filter(([, e]) => e.n >= minOpp && e.v < e.d)
+      .map(([o, e]) => ({ o, ...e, ratio: pctDe(e.v, e.n) }))
+      .sort((a, b) => a.ratio - b.ratio || b.d - a.d || b.n - a.n);
+    return cands.length ? { j, ...cands[0] } : null;
+  }).filter(Boolean);
+  html += `<div class="card stats-liste"><div class="stats-liste-tete"><strong>Bête noire de chaque joueur</strong><span>au moins ${minOpp} matchs face à face</span></div>` +
+    (lignes.length
+      ? `<table class="ranking-table"><thead><tr><th>Joueur</th><th>Bête noire</th><th class="col-num">Bilan</th><th class="col-num">Victoires</th></tr></thead><tbody>` +
+        lignes.map(l => `<tr><td style="font-weight:600">${stEsc(l.j)}</td><td>${stEsc(l.o)}</td><td class="col-num">${l.v}V – ${l.d}D</td><td class="col-num" style="font-weight:600">${l.ratio} %</td></tr>`).join('') +
+        `</tbody></table>`
+      : `<div class="stats-vide">Aucun joueur n’a de bilan négatif face à un adversaire sur au moins ${minOpp} matchs.</div>`) +
+    `</div>`;
+  return html;
+}
+
+// ── Vainqueurs des mois (vue Année) : qui a gagné chaque mois, et combien de titres par joueur
+function blocTitresMois(ms) {
+  const periodes = [...new Set(ms.map(m => m.p))].sort((a, b) => a - b);
+  const titres = {};
+  const cartes = periodes.map(p => {
+    const mm = ms.filter(m => m.p === p);
+    const seuil = seuilDynamique(mm, getSeuilPct(p)).seuil;
+    let ranked = defaultRanking(mm, S().joueurs, seuil);
+    if (!ranked.length) ranked = defaultRanking(mm, S().joueurs, 1);
+    if (!ranked.length) return '';
+    const w = ranked[0], enCours = p === periodeCourante();
+    if (!enCours) titres[w.j] = (titres[w.j] || 0) + 1;
+    return `<div class="palmares-month-card"><span style="font-size:24px">${enCours ? '⏳' : '🥇'}</span><div>` +
+      `<div class="palmares-mois">${MOIS_NOMS[moisDe(p)]}${enCours ? ' · en cours' : ''}</div>` +
+      `<div class="palmares-winner">${stEsc(w.j)}</div>` +
+      `<div class="palmares-stats">${w.v}V · ${w.d}D · ${w.ratio} %${enCours ? ' (provisoire)' : ''}</div></div></div>`;
+  }).join('');
+  const resume = Object.entries(titres).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
+    .map(([j, n]) => `<span class="titre-puce"><strong>${stEsc(j)}</strong> ${n} titre${n > 1 ? 's' : ''}</span>`).join('');
+  return (resume ? `<div class="titres-resume">${resume}</div>` : '') + `<div class="titres-grid">${cartes}</div>`;
+}
+
+// ── Évolution : ratio cumulé de chaque joueur (match par match sur un mois, mois par mois sur l'année)
+const COURBE_MIN_MATCHS = 3; // un ratio sur 1 ou 2 matchs ne veut rien dire : la courbe démarre au 3e match du joueur
+function donneesCourbe(ms, annuel) {
+  const actifs = [...new Set(ms.flatMap(joueursDe))];
+  const xs = annuel ? [...new Set(ms.map(m => m.p))].sort((a, b) => a - b) : ms.map((m, i) => i);
+  const labelX = annuel ? xs.map(p => MOIS_COURT[moisDe(p)]) : xs.map(i => String(i + 1));
+  const series = actifs.map(j => {
+    const val = new Array(xs.length).fill(null); // valeur reportée à chaque position
+    const pts = []; // points réels (là où le joueur a joué / fin de mois)
+    let v = 0, d = 0;
+    xs.forEach((x, k) => {
+      const groupe = annuel ? ms.filter(m => m.p === x) : [ms[x]];
+      let joue = false;
+      groupe.forEach(m => { const e = equipeDe(m, j); if (e < 0) return; joue = true; if (gagneur(m) === e) v++; else d++; });
+      if (v + d >= COURBE_MIN_MATCHS) {
+        val[k] = { r: pctDe(v, v + d), v, d };
+        if (joue) pts.push(k);
+      }
+    });
+    return { j, val, pts, n: v + d, fin: val[xs.length - 1] ? val[xs.length - 1].r : null };
+  }).filter(s => s.pts.length > 0);
+  // 8 couleurs au plus : on garde les joueurs les plus actifs, la couleur suit l'ordre fixe de la liste des joueurs
+  const gardes = [...series].sort((a, b) => b.n - a.n).slice(0, 8).map(s => s.j);
+  const ordre = S().joueurs.filter(j => gardes.includes(j));
+  const finales = ordre.map((j, i) => ({ ...series.find(s => s.j === j), slot: i + 1 }));
+  return { xs, labelX, annuel, series: finales, ignores: series.length - finales.length };
+}
+
+function dessinerCourbe() {
+  const D = courbeData, plot = document.getElementById('evo-plot'), leg = document.getElementById('evo-legend');
+  if (!D || !plot) return;
+  courbeLargeur = plot.clientWidth;
+  const visibles = D.series.filter(s => !courbeMasquee.has(s.j));
+  leg.innerHTML = D.series.map(s =>
+    `<button type="button" class="evo-chip ${courbeMasquee.has(s.j) ? 'off' : ''}" data-j="${stEsc(s.j)}" aria-pressed="${!courbeMasquee.has(s.j)}">` +
+    `<span class="evo-cle" style="background:var(--ec${s.slot})"></span>${stEsc(s.j)}${s.fin !== null ? ` <span class="evo-fin">${s.fin} %</span>` : ''}</button>`).join('') +
+    (D.ignores ? `<span class="evo-note">+${D.ignores} joueur${D.ignores > 1 ? 's' : ''} non affiché${D.ignores > 1 ? 's' : ''} (moins de matchs)</span>` : '');
+  leg.querySelectorAll('.evo-chip').forEach(b => b.addEventListener('click', () => {
+    const j = b.dataset.j; courbeMasquee.has(j) ? courbeMasquee.delete(j) : courbeMasquee.add(j); dessinerCourbe();
+  }));
+
+  const W = Math.max(300, (plot.clientWidth || 640) - 12), H = Math.round(Math.max(230, Math.min(300, W * 0.55))), ml = 40, mr = 14, mt = 12, mb = 28, nx = D.xs.length;
+  const tous = D.series.flatMap(s => s.val.filter(Boolean).map(e => e.r));
+  let ymin = Math.max(0, Math.floor((Math.min(...tous) - 5) / 10) * 10), ymax = Math.min(100, Math.ceil((Math.max(...tous) + 5) / 10) * 10);
+  if (ymax - ymin < 30) { ymin = Math.max(0, ymin - 10); ymax = Math.min(100, ymax + 10); }
+  const pas = (ymax - ymin) > 60 ? 20 : 10;
+  const X = k => ml + (nx <= 1 ? 0 : k / (nx - 1) * (W - ml - mr));
+  const Y = r => mt + (1 - (r - ymin) / (ymax - ymin)) * (H - mt - mb);
+  let svg = `<svg viewBox="0 0 ${W} ${H}" class="evo-svg" role="img" tabindex="0" aria-label="Évolution du ratio de victoires de chaque joueur">`;
+  for (let r = Math.ceil(ymin / pas) * pas; r <= ymax; r += pas) {
+    svg += `<line x1="${ml}" x2="${W - mr}" y1="${Y(r)}" y2="${Y(r)}" class="${r === 50 ? 'evo-g50' : 'evo-grid'}"/><text x="${ml - 6}" y="${Y(r) + 4}" text-anchor="end" class="evo-tick">${r} %</text>`;
+  }
+  const nTicks = Math.min(nx, 6);
+  const idxTicks = [...new Set(Array.from({ length: nTicks }, (_, i) => Math.round(i * (nx - 1) / Math.max(1, nTicks - 1))))];
+  const idxAff = D.annuel ? D.xs.map((_, k) => k) : idxTicks;
+  idxAff.forEach(k => { svg += `<text x="${X(k)}" y="${H - 8}" text-anchor="middle" class="evo-tick">${D.annuel ? '' : 'n° '}${stEsc(D.labelX[k])}</text>`; });
+  visibles.forEach(s => {
+    const col = `var(--ec${s.slot})`;
+    const pts = s.pts.map(k => `${X(k).toFixed(1)},${Y(s.val[k].r).toFixed(1)}`).join(' ');
+    svg += `<polyline points="${pts}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+    const dk = s.pts[s.pts.length - 1];
+    svg += `<circle cx="${X(dk)}" cy="${Y(s.val[dk].r)}" r="4" fill="${col}" class="evo-bague"/>`;
+  });
+  svg += `<g id="evo-cur" style="display:none"><line id="evo-cur-l" y1="${mt}" y2="${H - mb}" class="evo-croix"/>${visibles.map(s => `<circle data-j="${stEsc(s.j)}" r="4.5" fill="var(--ec${s.slot})" class="evo-bague" style="display:none"/>`).join('')}</g>`;
+  svg += `<rect id="evo-hit" x="${ml}" y="${mt}" width="${W - ml - mr}" height="${H - mt - mb}" fill="transparent"/></svg>`;
+  plot.innerHTML = svg + `<div class="evo-tip" id="evo-tip" hidden></div>`;
+
+  const svgEl = plot.querySelector('svg'), tip = document.getElementById('evo-tip'), cur = document.getElementById('evo-cur');
+  let idxCourant = null;
+  const montre = k => {
+    idxCourant = k;
+    const lignes = visibles.filter(s => s.val[k]).sort((a, b) => b.val[k].r - a.val[k].r);
+    if (!lignes.length) { cur.style.display = 'none'; tip.hidden = true; return; }
+    cur.style.display = '';
+    document.getElementById('evo-cur-l').setAttribute('x1', X(k)); document.getElementById('evo-cur-l').setAttribute('x2', X(k));
+    cur.querySelectorAll('circle').forEach(c => {
+      const s = visibles.find(v => v.j === c.dataset.j), e = s && s.val[k];
+      if (e) { c.style.display = ''; c.setAttribute('cx', X(k)); c.setAttribute('cy', Y(e.r)); } else c.style.display = 'none';
+    });
+    tip.replaceChildren();
+    const tete = document.createElement('div'); tete.className = 'evo-tip-tete';
+    tete.textContent = D.annuel ? `Fin ${MOIS_NOMS[moisDe(D.xs[k])].toLowerCase()}` : `Après le match n° ${k + 1}`;
+    tip.appendChild(tete);
+    lignes.forEach(s => {
+      const row = document.createElement('div'); row.className = 'evo-tip-row';
+      const cle = document.createElement('span'); cle.className = 'evo-cle'; cle.style.background = `var(--ec${s.slot})`;
+      const val = document.createElement('strong'); val.textContent = `${s.val[k].r} %`;
+      const nom = document.createElement('span'); nom.className = 'evo-tip-nom'; nom.textContent = `${s.j} · ${s.val[k].v}V – ${s.val[k].d}D`;
+      row.append(cle, val, nom); tip.appendChild(row);
+    });
+    tip.hidden = false;
+    const wPlot = plot.clientWidth, px = X(k) / W * wPlot;
+    tip.style.left = (px > wPlot / 2 ? Math.max(0, px - tip.offsetWidth - 12) : px + 12) + 'px';
+  };
+  const depuisPointeur = ev => {
+    const r = svgEl.getBoundingClientRect(), x = (ev.clientX - r.left) / r.width * W;
+    return Math.max(0, Math.min(nx - 1, Math.round((x - ml) / (W - ml - mr) * (nx - 1))));
+  };
+  svgEl.addEventListener('pointermove', ev => montre(depuisPointeur(ev)));
+  svgEl.addEventListener('pointerleave', () => { cur.style.display = 'none'; tip.hidden = true; });
+  svgEl.addEventListener('keydown', ev => {
+    if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+    ev.preventDefault();
+    const base = idxCourant === null ? nx - 1 : idxCourant;
+    montre(Math.max(0, Math.min(nx - 1, base + (ev.key === 'ArrowRight' ? 1 : -1))));
+  });
+  svgEl.addEventListener('blur', () => { cur.style.display = 'none'; tip.hidden = true; });
+}
+let courbeLargeur = 0, courbeTimer = null;
+window.addEventListener('resize', () => {
+  clearTimeout(courbeTimer);
+  courbeTimer = setTimeout(() => {
+    const p = document.getElementById('evo-plot');
+    if (courbeData && p && p.clientWidth && Math.abs(p.clientWidth - courbeLargeur) > 8) { courbeLargeur = p.clientWidth; dessinerCourbe(); }
+  }, 150);
+});
+
+function blocCourbe(ms, annuel) {
+  courbeData = donneesCourbe(ms, annuel);
+  if (courbeData.xs.length < 2 || !courbeData.series.length) {
+    courbeData = null;
+    return `<div class="card stats-liste"><div class="stats-vide">${annuel ? 'La courbe apparaîtra dès que deux mois auront été joués.' : 'La courbe apparaîtra dès que des joueurs auront 3 matchs et que la période comptera plusieurs matchs.'}</div></div>`;
+  }
+  return `<div class="card evo-wrap"><div class="stats-liste-tete"><strong>Ratio de victoires cumulé</strong><span>${annuel ? 'à la fin de chaque mois' : 'après chaque match'} · à partir de 3 matchs joués</span></div>` +
+    `<div class="evo-legend" id="evo-legend"></div><div class="evo-plot" id="evo-plot"></div></div>`;
+}
+
+function renderStatsPeriode() {
+  const box = document.getElementById('classement-stats');
+  if (!box) return;
+  const annuel = classVue === 'annee';
+  let ms = annuel ? S().matchs.filter(m => m.annee === classAnnee) : S().matchs.filter(m => m.p === periode(classAnnee, classVue));
+  if (annuel) ms = [...ms].sort((a, b) => a.p - b.p); // ordre chronologique même si un mois a été saisi après coup
+  courbeData = null;
+  if (!ms.length) { box.innerHTML = ''; return; }
+  const cle = `${currentMode}|${annuel ? 'a' + classAnnee : periode(classAnnee, classVue)}`;
+  if (cle !== courbeCle) { courbeCle = cle; courbeMasquee = new Set(); }
+  const libelle = annuel ? `Année ${classAnnee}` : `${MOIS_NOMS[classVue]} ${classAnnee}`;
+  box.innerHTML =
+    `<div class="page-header stats-header"><h2>Statistiques</h2><span class="page-sub">${libelle}</span></div>` +
+    stTitre('Activité') + blocActivite(ms) +
+    (annuel ? stTitre('Vainqueurs des mois') + blocTitresMois(ms) : '') +
+    stTitre('Matchs marquants') + blocMarquants(ms) +
+    stTitre('Joueurs') + blocJoueurs(ms, derniersClasses) +
+    stTitre(currentMode === '2v2' ? 'Duos' : 'Face-à-face') + blocDuos(ms) +
+    stTitre('Évolution') + blocCourbe(ms, annuel);
+  dessinerCourbe();
+}
 
 // ─── Render: Palmarès ────────────────────────────────────────────────────────
 let palmaresMoisFilter = ''; // '' = toute la saison
