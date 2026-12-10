@@ -1170,3 +1170,80 @@ main {
 .evo-tip-row strong { font-variant-numeric: tabular-nums; min-width: 2.8rem; }
 .evo-tip-nom { color: var(--text-soft); }
 @media (prefers-reduced-motion: reduce) { .evo-chip { transition: none; } }
+
+/* ─── Cartes de stats cliquables (matchs marquants) ─────────────────────────── */
+.stat-clic { cursor: pointer; }
+.stat-clic:hover { border-color: var(--bonzini-red); }
+.stat-clic:focus-visible { outline: 2px solid var(--bonzini-red); outline-offset: 2px; }
+.stat-lien { color: var(--bonzini-red); font-weight: 600; }
+
+/* ─── Bouton d'information des propositions ─────────────────────────────────── */
+.suggest-info-btn {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-style: italic;
+  font-weight: 700;
+  font-size: 16px;
+  width: 42px;
+  border-radius: 100px;
+}
+
+/* ─── Petite fenêtre ────────────────────────────────────────────────────────── */
+.mini-modal {
+  position: fixed; inset: 0; z-index: 600;
+  background: rgba(0,0,0,.55);
+  align-items: center; justify-content: center;
+  padding: 1rem;
+}
+.mini-modal-box {
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+  width: 100%; max-width: 460px; max-height: 85vh;
+  overflow-y: auto;
+  padding: 1.25rem 1.25rem 1.1rem;
+  animation: pulse-in .2s;
+}
+.mini-modal-tete { display: flex; align-items: flex-start; justify-content: space-between; gap: .75rem; margin-bottom: 1rem; }
+.mini-modal-tete h2 { font-family: var(--font-display); font-size: 22px; font-weight: 400; letter-spacing: .04em; color: var(--text); line-height: 1.1; }
+.mini-modal-sous { font-size: 12px; color: var(--text-soft); margin-top: 3px; }
+.mini-modal-fermer { background: none; border: none; font-size: 24px; line-height: 1; cursor: pointer; color: var(--text-soft); padding: 0 4px; }
+.mini-modal-fermer:hover { color: var(--text); }
+
+.mm-liste { display: flex; flex-direction: column; gap: 6px; }
+.mm-ligne {
+  display: grid;
+  grid-template-columns: 3.6rem 1fr auto 1fr;
+  align-items: center; gap: .6rem;
+  padding: .55rem .7rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: 12.5px;
+}
+.mm-date { color: var(--text-soft); font-size: 11.5px; white-space: nowrap; }
+.mm-equipe { color: var(--text-soft); }
+.mm-equipe.mm-gagnant { color: var(--text); font-weight: 700; text-align: right; }
+.mm-score {
+  font-family: var(--font-display); font-size: 17px; letter-spacing: .04em;
+  padding: 0 9px; border-radius: 6px; color: #fff; white-space: nowrap;
+  background: linear-gradient(180deg, var(--bonzini-blue-light), var(--bonzini-blue));
+}
+@media (max-width: 420px) {
+  .mm-ligne { grid-template-columns: 1fr auto 1fr; }
+  .mm-date { grid-column: 1 / -1; }
+}
+
+/* Règles de priorité : puces numérotées */
+.regles-liste { list-style: none; counter-reset: regle; display: flex; flex-direction: column; gap: .7rem; }
+.regles-liste li { counter-increment: regle; display: grid; grid-template-columns: 26px 1fr; column-gap: .7rem; font-size: 13px; }
+.regles-liste li::before {
+  content: counter(regle);
+  grid-row: span 2;
+  width: 26px; height: 26px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--bonzini-red); color: #fff;
+  font-family: var(--font-display); font-size: 15px; line-height: 1;
+}
+.regles-liste li strong { color: var(--text); }
+.regles-liste li span { color: var(--text-soft); font-size: 12px; line-height: 1.45; }
+.regles-note { margin-top: 1rem; padding-top: .8rem; border-top: 1px solid var(--border); font-size: 11.5px; color: var(--text-soft); line-height: 1.5; }
