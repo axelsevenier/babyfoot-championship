@@ -179,7 +179,11 @@ async function initFirebase() {
 
     // Écoute temps réel pour les deux modes
     fbListenAll({
-      '/paused': async () => { try { const d = await fbGet('/paused'); paused = Array.isArray(d) ? d.filter(Boolean) : Object.values(d || {}); } catch (e) {} },
+      '/paused': async () => {
+        try { const d = await fbGet('/paused'); paused = Array.isArray(d) ? d.filter(Boolean) : Object.values(d || {}); } catch (e) { return; }
+        if (document.querySelector('.page.active')?.id === 'page-duos') renderDuos();
+        renderPresence();
+      },
       '/seuils': () => reloadSeuils().catch(() => {}),
       '/2v2/matchs': () => reloadMatchs('2v2', true).catch(() => {}),
       '/1v1/matchs': () => reloadMatchs('1v1', true).catch(() => {}),
@@ -808,6 +812,26 @@ Ce mois : ${actifs.map(j => `${j} ${nbMois[j]}`).join(' · ')}`);
 }
 window.suggestMatch = suggestMatch;
 
+// Règles de priorité des propositions (bouton ⓘ), dans l'ordre exact du tri de suggestMatch
+function ouvrirReglesSuggestion() {
+  const regles = currentMode === '2v2' ? [
+    ['Ceux qui ont le moins joué aujourd’hui', 'Total des matchs du jour des 4 joueurs, puis celui qui en a le plus joué.'],
+    ['Pas de répétition dans la journée', 'On évite de reformer un duo ou un affrontement déjà joué aujourd’hui.'],
+    ['Les duos les moins formés ce mois-ci', 'On fait jouer ensemble ceux qui ont le moins fait équipe sur le mois.'],
+    ['Des équipes équilibrées', 'On n’associe pas les joueurs qui ont le plus de matchs sur le mois : les deux équipes doivent avoir un total proche.'],
+    ['Les adversaires les moins affrontés ce mois-ci', 'On oppose ceux qui se sont le moins rencontrés sur le mois.'],
+    ['Le plus d’associations inédites', 'À égalité, on privilégie les duos et affrontements jamais vus ce mois-ci.'],
+  ] : [
+    ['Ceux qui ont le moins joué aujourd’hui', 'Total des matchs du jour des 2 joueurs, puis celui qui en a le plus joué.'],
+    ['Pas de répétition dans la journée', 'On évite une confrontation déjà jouée aujourd’hui.'],
+    ['Les confrontations les moins jouées ce mois-ci', 'On oppose ceux qui se sont le moins affrontés sur le mois.'],
+  ];
+  const corps = `<ol class="regles-liste">${regles.map(([t, d]) => `<li><strong>${t}</strong><span>${d}</span></li>`).join('')}</ol>` +
+    `<p class="regles-note">Seuls les joueurs présents et hors pause sont proposés. Le mois et la date pris en compte sont ceux du formulaire. ◀ ▶ font défiler les propositions suivantes dans cet ordre.</p>`;
+  ouvrirMiniModal('Comment les matchs sont proposés', currentMode === '2v2' ? 'Mode 2 vs 2 · par ordre de priorité' : 'Mode 1 vs 1 · par ordre de priorité', corps);
+}
+window.ouvrirReglesSuggestion = ouvrirReglesSuggestion;
+
 function updateWinnerPreview() {
   syncChips();
   const preview = document.getElementById('winner-preview');
@@ -1031,40 +1055,78 @@ function minimumRelatif(counts) {
 
 const stTitre = t => `<h3 class="stats-titre">${t}</h3>`;
 const stCarte = (label, valeur, sous = '', o = {}) =>
-  `<div class="duo-stat-card stat-card"${o.titre ? ` title="${stEsc(o.titre)}"` : ''}><div class="duo-stat-label">${label}</div>` +
+  `<div class="duo-stat-card stat-card${o.cle ? ' stat-clic' : ''}"${o.titre ? ` title="${stEsc(o.titre)}"` : ''}` +
+  (o.cle ? ` role="button" tabindex="0" onclick="ouvrirListeMatchs('${o.cle}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();ouvrirListeMatchs('${o.cle}')}"` : '') +
+  `><div class="duo-stat-label">${label}</div>` +
   `<div class="${o.texte ? 'stat-text' : 'duo-stat-value'}">${valeur}</div>${sous ? `<div class="stat-sub">${sous}</div>` : ''}</div>`;
 
 // ── Activité
 function blocActivite(ms) {
-  const parJour = {};
-  ms.forEach(m => { if (m.date) parJour[m.date] = (parJour[m.date] || 0) + 1; });
-  const jours = Object.entries(parJour);
-  const nbDates = jours.reduce((s, [, n]) => s + n, 0);
-  // Jour le plus chargé ; à égalité, le plus récent
-  const top = [...jours].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? 1 : -1))[0];
   const buts = ms.reduce((s, m) => s + m.ba + m.bb, 0);
   return `<div class="duo-stats-grid">` +
     stCarte('Matchs joués', ms.length) +
-    stCarte('Jours de jeu', jours.length || '—', jours.length ? `${fr1(nbDates / jours.length)} matchs par jour` : 'Dates non renseignées') +
-    stCarte('Jour le plus chargé', top ? jourCourt(top[0]) : '—', top ? `${top[1]} matchs` : '', { texte: true }) +
     stCarte('Buts marqués', buts, `${fr1(buts / ms.length)} par match`) +
     `</div>`;
 }
 
-// ── Matchs marquants
-function blocMarquants(ms) {
-  let gros = null;
-  ms.forEach(m => { const e = Math.abs(m.ba - m.bb); if (!gros || e >= gros.e) gros = { m, e }; }); // à égalité, le plus récent
-  const g = gros.m, w = gagneur(g), eq = equipesDe(g);
-  const verbe = eq[w].length > 1 ? 'battent' : 'bat';
+// ── Matchs marquants : cartes cliquables qui ouvrent la liste des matchs concernés sur la période
+let listesStats = {};
+// Du plus récent au plus ancien (mois, puis date, puis ordre de saisie)
+const plusRecentsDabord = ms => ms.map((m, i) => ({ m, i }))
+  .sort((x, y) => y.m.p - x.m.p || (y.m.date || '').localeCompare(x.m.date || '') || y.i - x.i)
+  .map(x => x.m);
+
+function blocMarquants(ms, libelle) {
+  const dixZero = ms.filter(m => Math.max(m.ba, m.bb) === 10 && Math.min(m.ba, m.bb) === 0);
   const serres = ms.filter(m => Math.abs(m.ba - m.bb) === 1);
-  const dix9 = serres.filter(m => Math.max(m.ba, m.bb) === 10).length;
+  listesStats = {
+    dixZero: { titre: 'Matchs à 10-0', periode: libelle, ms: plusRecentsDabord(dixZero) },
+    serres: { titre: 'Matchs à 1 but d’écart', periode: libelle, ms: plusRecentsDabord(serres) },
+  };
+  const carte = (cle, label, liste) => liste.length
+    ? stCarte(label, liste.length, '<span class="stat-lien">Voir les matchs ›</span>', { cle })
+    : stCarte(label, 0, 'Aucun sur la période');
   return `<div class="duo-stats-grid">` +
-    stCarte('Plus gros écart', `${Math.max(g.ba, g.bb)} – ${Math.min(g.ba, g.bb)}`,
-      `${stEsc(eq[w].join(' & '))} ${verbe} ${stEsc(eq[1 - w].join(' & '))}${g.date ? ' · ' + jourCourt(g.date) : ''}`) +
-    stCarte('Matchs à 1 but d’écart', serres.length, `dont ${dix9} en 10-9`) +
+    carte('dixZero', 'Matchs à 10-0', dixZero) +
+    carte('serres', 'Matchs à 1 but d’écart', serres) +
     `</div>`;
 }
+
+// ── Petite fenêtre (liste de matchs, règles de suggestion)
+function ouvrirMiniModal(titre, sousTitre, corpsHTML) {
+  document.getElementById('mini-modal-titre').textContent = titre;
+  const st = document.getElementById('mini-modal-sous');
+  st.textContent = sousTitre || '';
+  st.style.display = sousTitre ? '' : 'none';
+  document.getElementById('mini-modal-corps').innerHTML = corpsHTML;
+  document.getElementById('mini-modal').style.display = 'flex';
+  document.body.style.overflow = 'hidden';
+  document.getElementById('mini-modal-fermer').focus();
+}
+function fermerMiniModal() {
+  const el = document.getElementById('mini-modal');
+  if (el.style.display === 'none') return;
+  el.style.display = 'none';
+  document.body.style.overflow = '';
+}
+window.fermerMiniModal = fermerMiniModal;
+document.addEventListener('keydown', e => { if (e.key === 'Escape') fermerMiniModal(); });
+
+function ouvrirListeMatchs(cle) {
+  const l = listesStats[cle];
+  if (!l || !l.ms.length) return;
+  const lignes = l.ms.map(m => {
+    const w = gagneur(m), eq = equipesDe(m);
+    const sg = w === 0 ? m.ba : m.bb, sp = w === 0 ? m.bb : m.ba;
+    return `<div class="mm-ligne">` +
+      `<span class="mm-date">${m.date ? jourCourt(m.date) : libMoisCourt(m.p)}</span>` +
+      `<span class="mm-equipe mm-gagnant">${stEsc(eq[w].join(' & '))}</span>` +
+      `<span class="mm-score">${sg} – ${sp}</span>` +
+      `<span class="mm-equipe">${stEsc(eq[1 - w].join(' & '))}</span></div>`;
+  }).join('');
+  ouvrirMiniModal(l.titre, `${l.ms.length} match${l.ms.length > 1 ? 's' : ''} · ${l.periode}`, `<div class="mm-liste">${lignes}</div>`);
+}
+window.ouvrirListeMatchs = ouvrirListeMatchs;
 
 // ── Séries de victoires et de défaites
 function blocJoueurs(ms) {
@@ -1112,24 +1174,22 @@ function blocDuos(ms) {
 
   if (currentMode === '2v2') {
     const minDuo = minimumRelatif(liste.map(x => x.n));
-    const plusJoue = [...liste].sort((a, b) => b.n - a.n || pctDe(b.v, b.n) - pctDe(a.v, a.n))[0];
     const eligibles = liste.filter(x => x.n >= minDuo).map(x => ({ ...x, ratio: pctDe(x.v, x.n) }))
       .sort((a, b) => b.ratio - a.ratio || b.diff - a.diff || b.n - a.n);
-    html += `<div class="duo-stats-grid">` +
-      (plusJoue ? stCarte('Duo le plus joué', `${stEsc(plusJoue.a)} & ${stEsc(plusJoue.b)}`, `${plusJoue.n} matchs · ${pctDe(plusJoue.v, plusJoue.n)} % de victoires`, { texte: true }) : '') +
-      `</div>`;
-    // 5 meilleurs et 5 pires ; avec moins de 10 duos éligibles on coupe en deux pour qu'aucun duo ne figure dans les deux listes
+    // 5 meilleurs et 5 pires ; avec moins de 10 duos éligibles on coupe en deux pour qu'aucun duo ne figure dans les deux listes.
+    // Un duo au-dessus de 50 % de victoires n'est jamais affiché parmi les pires.
     const nb = eligibles.length;
-    const nbMeilleurs = Math.min(5, Math.ceil(nb / 2)), nbPires = Math.min(5, Math.floor(nb / 2));
+    const nbMeilleurs = Math.min(5, Math.ceil(nb / 2));
     const meilleurs = eligibles.slice(0, nbMeilleurs);
-    const pires = eligibles.slice(nb - nbPires).reverse(); // le pire en premier
+    const pires = eligibles.slice(nbMeilleurs).filter(x => x.ratio <= 50).reverse().slice(0, 5); // le pire en premier
     const ligneDuo = (x, rang) => `<div class="stats-ligne"><span class="stats-rang">${rang}</span><span class="stats-nom">${stEsc(x.a)} & ${stEsc(x.b)}<small class="stats-detail">${x.v}V – ${x.d}D · ${x.n} matchs</small></span><strong>${x.ratio} %</strong></div>`;
     const listeDuos = (titre, items, rangs, vide) =>
       `<div class="card stats-liste"><div class="stats-liste-tete"><strong>${titre}</strong><span>au moins ${minDuo} matchs ensemble</span></div>` +
       (items.length ? items.map((x, i) => ligneDuo(x, rangs[i])).join('') : `<div class="stats-vide">${vide}</div>`) + `</div>`;
     const vide = `Aucun duo n’a encore ${minDuo} matchs ensemble sur cette période.`;
     html += listeDuos('Meilleurs duos', meilleurs, ['🥇', '🥈', '🥉', '4', '5'], vide);
-    html += listeDuos('Pires duos', pires, ['1', '2', '3', '4', '5'], vide);
+    html += listeDuos('Pires duos', pires, ['1', '2', '3', '4', '5'],
+      nb > nbMeilleurs ? 'Aucun duo à 50 % de victoires ou moins sur cette période.' : vide);
   } else {
     const plusJoue = [...liste].sort((a, b) => b.n - a.n)[0];
     if (plusJoue) html += `<div class="duo-stats-grid">` +
@@ -1329,7 +1389,7 @@ function renderStatsPeriode() {
     `<div class="page-header stats-header"><h2>Statistiques</h2><span class="page-sub">${libelle}</span></div>` +
     stTitre('Activité') + blocActivite(ms) +
     (annuel ? stTitre('Vainqueurs des mois') + blocTitresMois(ms) : '') +
-    stTitre('Matchs marquants') + blocMarquants(ms) +
+    stTitre('Matchs marquants') + blocMarquants(ms, libelle) +
     stTitre('Séries') + blocJoueurs(ms) +
     stTitre(currentMode === '2v2' ? 'Duos' : 'Face-à-face') + blocDuos(ms) +
     stTitre('Évolution') + blocCourbe(ms, annuel, derniersClasses);
@@ -1598,36 +1658,56 @@ function showPlayerDetail(joueur) {
 }
 window.showPlayerDetail = showPlayerDetail;
 
+// ─── Filtre de période (Historique, Duos) ─────────────────────────────────────
+// Regroupé par année (la plus récente en premier) : « Depuis le début », puis pour chaque année
+// « Toute l'année » et ses mois joués. Valeurs : '' / 'a2026' (année) / 'p24323' (mois).
+function remplirFiltrePeriode(sel) {
+  const precedent = sel.value;
+  const periodes = periodesAvecMatchs();
+  const annees = [...new Set(periodes.map(anneeDe))].sort((a, b) => b - a);
+  sel.innerHTML = '<option value="">Depuis le début</option>' + annees.map(a => {
+    const mois = periodes.filter(p => anneeDe(p) === a).sort((x, y) => y - x)
+      .map(p => `<option value="p${p}">${MOIS_NOMS[moisDe(p)]} ${a}</option>`).join('');
+    return `<optgroup label="${a}"><option value="a${a}">Toute l’année ${a}</option>${mois}</optgroup>`;
+  }).join('');
+  sel.value = precedent;
+  if (sel.value !== precedent) sel.value = '';
+}
+function filtrerPeriode(ms, v) {
+  if (!v) return ms;
+  const n = parseInt(v.slice(1));
+  return v[0] === 'a' ? ms.filter(m => m.annee === n) : ms.filter(m => m.p === n);
+}
+function remplirFiltreJoueurs(sel, joueurs) {
+  const precedent = sel.value;
+  sel.innerHTML = '<option value="">Tous les joueurs</option>' + joueurs.map(j => `<option value="${stEsc(j)}">${stEsc(j)}</option>`).join('');
+  sel.value = precedent;
+  if (sel.value !== precedent) sel.value = '';
+}
+
 // ─── Render: Historique ───────────────────────────────────────────────────────
 function renderHistory() {
-  const moisFilter = document.getElementById('h-mois').value;
-  const joueurFilter = document.getElementById('h-joueur').value;
-
   const hm = document.getElementById('h-mois');
-  hm.innerHTML = '<option value="">Tous les mois</option>';
-  periodesAvecMatchs().forEach(p => {
-    const o = document.createElement('option');
-    o.value = p; o.textContent = libMois(p); hm.appendChild(o);
-  });
-  hm.value = moisFilter;
-
   const hj = document.getElementById('h-joueur');
-  hj.innerHTML = '<option value="">Tous les joueurs</option>';
-  S().joueurs.forEach(j => {
-    const o = document.createElement('option');
-    o.value = j; o.textContent = j; hj.appendChild(o);
-  });
-  hj.value = joueurFilter;
+  const hr = document.getElementById('h-resultat');
+  remplirFiltrePeriode(hm);
+  remplirFiltreJoueurs(hj, S().joueurs);
+  const joueurFilter = hj.value;
+  // Le filtre Victoires / Défaites n'a de sens qu'avec un joueur sélectionné
+  hr.style.display = joueurFilter ? '' : 'none';
+  if (!joueurFilter) hr.value = '';
 
-  let matchs = [...S().matchs].reverse();
-  if (moisFilter !== '') matchs = matchs.filter(m => m.p === parseInt(moisFilter));
+  let matchs = filtrerPeriode([...S().matchs], hm.value).reverse();
+  let bilan = '';
   if (joueurFilter !== '') {
-    matchs = matchs.filter(m => currentMode === '1v1'
-      ? [m.a1,m.b1].includes(joueurFilter)
-      : [m.a1,m.a2,m.b1,m.b2].includes(joueurFilter));
+    matchs = matchs.filter(m => equipeDe(m, joueurFilter) >= 0);
+    const v = matchs.filter(m => gagneur(m) === equipeDe(m, joueurFilter)).length;
+    bilan = ` · ${joueurFilter} : ${v}V – ${matchs.length - v}D`;
+    if (hr.value === 'v') matchs = matchs.filter(m => gagneur(m) === equipeDe(m, joueurFilter));
+    if (hr.value === 'd') matchs = matchs.filter(m => gagneur(m) !== equipeDe(m, joueurFilter));
   }
 
-  document.getElementById('match-count-label').textContent = matchs.length + ' match' + (matchs.length > 1 ? 's' : '');
+  document.getElementById('match-count-label').textContent = matchs.length + ' match' + (matchs.length > 1 ? 's' : '') + bilan;
 
   const el = document.getElementById('history-list');
   if (!matchs.length) { el.innerHTML = `<div class="empty-state"><div class="empty-icon">🔍</div><p>Aucun match trouvé.</p></div>`; return; }
@@ -1763,93 +1843,77 @@ window.closeEditModal = closeEditModal;
 window.saveEditMatch = saveEditMatch;
 
 // ─── Render: Duos / Face-à-face ───────────────────────────────────────────────
+// Les joueurs en pause ne sont pas affichés ; on peut filtrer sur un joueur.
 function renderDuos() {
-  const moisFilter = document.getElementById('duo-mois').value;
   const ds = document.getElementById('duo-mois');
-  ds.innerHTML = '<option value="">Depuis le début</option>';
-  periodesAvecMatchs().forEach(p => {
-    const o = document.createElement('option');
-    o.value = p; o.textContent = libMois(p); ds.appendChild(o);
-  });
-  ds.value = moisFilter;
-  let matchs = S().matchs;
-  if (moisFilter !== '') matchs = matchs.filter(m => m.p === parseInt(moisFilter));
-
-  if (currentMode === '1v1') {
-    renderFaceAFace(matchs);
-  } else {
-    renderDuos2v2(matchs);
-  }
+  const dj = document.getElementById('duo-joueur');
+  remplirFiltrePeriode(ds);
+  const actifs = S().joueurs.filter(j => !paused.includes(j));
+  remplirFiltreJoueurs(dj, actifs);
+  const matchs = filtrerPeriode(S().matchs, ds.value);
+  if (currentMode === '1v1') renderFaceAFace(matchs, actifs, dj.value);
+  else renderDuos2v2(matchs, actifs, dj.value);
 }
 window.renderDuos = renderDuos;
 
-function renderDuos2v2(matchs) {
-  const joueurs = S().joueurs;
-  const duos = [];
+function renderDuos2v2(matchs, joueurs, filtre) {
+  const tous = [];
   for (let i = 0; i < joueurs.length; i++) {
-    for (let k = i+1; k < joueurs.length; k++) {
-      const j1=joueurs[i], j2=joueurs[k];
-      const together = matchs.filter(m =>
-        ([m.a1,m.a2].includes(j1) && [m.a1,m.a2].includes(j2)) ||
-        ([m.b1,m.b2].includes(j1) && [m.b1,m.b2].includes(j2))
-      );
-      const n = together.length;
-      const avgPerDuo = joueurs.length > 1 ? matchs.length/(joueurs.length-1) : 0;
-      const ecart = Math.round((n-avgPerDuo)*10)/10;
-      duos.push({ j1, j2, n, ecart });
+    for (let k = i + 1; k < joueurs.length; k++) {
+      const j1 = joueurs[i], j2 = joueurs[k];
+      const n = matchs.filter(m =>
+        ([m.a1, m.a2].includes(j1) && [m.a1, m.a2].includes(j2)) ||
+        ([m.b1, m.b2].includes(j1) && [m.b1, m.b2].includes(j2))
+      ).length;
+      tous.push({ j1, j2, n });
     }
   }
-  duos.sort((a,b) => a.n-b.n);
-  const totalDuos=duos.length, duos0=duos.filter(d=>d.n===0).length;
-  const avgMatchs=totalDuos>0?Math.round(duos.reduce((s,d)=>s+d.n,0)/totalDuos*10)/10:0;
+  // Écart à la moyenne de tous les duos affichables (hors joueurs en pause), indépendant du filtre joueur
+  const moyTous = tous.length ? tous.reduce((s, d) => s + d.n, 0) / tous.length : 0;
+  tous.forEach(d => { d.ecart = Math.round((d.n - moyTous) * 10) / 10; });
+  const duos = (filtre ? tous.filter(d => d.j1 === filtre || d.j2 === filtre) : tous).sort((a, b) => a.n - b.n);
+  const totalDuos = duos.length, duos0 = duos.filter(d => d.n === 0).length;
+  const avgMatchs = totalDuos ? Math.round(duos.reduce((s, d) => s + d.n, 0) / totalDuos * 10) / 10 : 0;
 
   document.getElementById('duo-stats-grid').innerHTML = `
-    <div class="duo-stat-card"><div class="duo-stat-label">Total duos</div><div class="duo-stat-value">${totalDuos}</div></div>
-    <div class="duo-stat-card"><div class="duo-stat-label">Duos à 0 match</div><div class="duo-stat-value" style="${duos0>0?'color:#dc2626':''}">${duos0}</div></div>
-    <div class="duo-stat-card"><div class="duo-stat-label">Moy. matchs/duo</div><div class="duo-stat-value">${avgMatchs}</div></div>`;
+    <div class="duo-stat-card"><div class="duo-stat-label">${filtre ? 'Duos de ' + stEsc(filtre) : 'Total duos'}</div><div class="duo-stat-value">${totalDuos}</div></div>
+    <div class="duo-stat-card"><div class="duo-stat-label">Duos à 0 match</div><div class="duo-stat-value" style="${duos0 > 0 ? 'color:#dc2626' : ''}">${duos0}</div></div>
+    <div class="duo-stat-card"><div class="duo-stat-label">Moy. matchs/duo</div><div class="duo-stat-value">${String(avgMatchs).replace('.', ',')}</div></div>`;
 
-  document.getElementById('tbody-duos').innerHTML = duos.map(d => {
-    const hasPaused = paused.includes(d.j1) || paused.includes(d.j2);
-    const prio = hasPaused
-      ? `<span style="font-size:11px;background:var(--gray-100);color:var(--text-soft);padding:2px 8px;border-radius:100px;font-weight:600">⏸ pause</span>`
-      : d.n===0?`<span class="badge-urgent">URGENT</span>`:d.ecart<-0.5?`<span class="badge-rattraper">Rattraper</span>`:'—';
-    return `<tr style="${hasPaused ? 'opacity:.55' : ''}"><td><strong>${d.j1}</strong> & <strong>${d.j2}</strong></td><td class="col-num">${d.n}</td><td class="col-num">${d.ecart>0?'+':''}${d.ecart}</td><td>${prio}</td></tr>`;
-  }).join('');
+  document.getElementById('tbody-duos').innerHTML = duos.length ? duos.map(d => {
+    const prio = d.n === 0 ? `<span class="badge-urgent">URGENT</span>` : d.ecart < -0.5 ? `<span class="badge-rattraper">Rattraper</span>` : '—';
+    return `<tr><td><strong>${stEsc(d.j1)}</strong> & <strong>${stEsc(d.j2)}</strong></td><td class="col-num">${d.n}</td><td class="col-num">${d.ecart > 0 ? '+' : ''}${String(d.ecart).replace('.', ',')}</td><td>${prio}</td></tr>`;
+  }).join('') : `<tr><td colspan="4"><div class="stats-vide">Pas assez de joueurs actifs pour former des duos.</div></td></tr>`;
 }
 
-function renderFaceAFace(matchs) {
-  const joueurs = S().joueurs;
-  const confrontations = [];
+function renderFaceAFace(matchs, joueurs, filtre) {
+  const tous = [];
   for (let i = 0; i < joueurs.length; i++) {
-    for (let k = i+1; k < joueurs.length; k++) {
-      const j1=joueurs[i], j2=joueurs[k];
-      const vs = matchs.filter(m => (m.a1===j1&&m.b1===j2)||(m.a1===j2&&m.b1===j1));
+    for (let k = i + 1; k < joueurs.length; k++) {
+      const j1 = joueurs[i], j2 = joueurs[k];
+      const vs = matchs.filter(m => !m.a2 && ((m.a1 === j1 && m.b1 === j2) || (m.a1 === j2 && m.b1 === j1)));
       const n = vs.length;
-      if (n === 0) { confrontations.push({j1,j2,n,ratio:0,label:'Jamais joué'}); return; }
-      const s = calcStats(vs, j1);
-      const ratioJ1 = s.ratio;
-      confrontations.push({j1,j2,n,ratioJ1,label:`${j1} gagne ${ratioJ1}%`});
+      tous.push({ j1, j2, n, ratioJ1: n ? calcStats(vs, j1).ratio : 0 });
     }
   }
-  confrontations.sort((a,b) => b.n-a.n);
+  const confrontations = (filtre ? tous.filter(c => c.j1 === filtre || c.j2 === filtre) : tous).sort((a, b) => b.n - a.n);
+  // Avec un filtre, le joueur filtré est toujours affiché en premier
+  if (filtre) confrontations.forEach(c => { if (c.j2 === filtre) { [c.j1, c.j2] = [c.j2, c.j1]; c.ratioJ1 = c.n ? 100 - c.ratioJ1 : 0; } });
 
-  const totalConf=confrontations.length;
-  const jamais=confrontations.filter(c=>c.n===0).length;
-  const totalMatchs=matchs.length;
+  const totalConf = confrontations.length;
+  const jamais = confrontations.filter(c => c.n === 0).length;
+  const totalMatchs = filtre ? confrontations.reduce((s, c) => s + c.n, 0) : matchs.length;
 
   document.getElementById('duo-stats-grid').innerHTML = `
     <div class="duo-stat-card"><div class="duo-stat-label">Confrontations</div><div class="duo-stat-value">${totalConf}</div></div>
-    <div class="duo-stat-card"><div class="duo-stat-label">Jamais joué</div><div class="duo-stat-value" style="${jamais>0?'color:#dc2626':''}">${jamais}</div></div>
-    <div class="duo-stat-card"><div class="duo-stat-label">Total matchs</div><div class="duo-stat-value">${totalMatchs}</div></div>`;
+    <div class="duo-stat-card"><div class="duo-stat-label">Jamais joué</div><div class="duo-stat-value" style="${jamais > 0 ? 'color:#dc2626' : ''}">${jamais}</div></div>
+    <div class="duo-stat-card"><div class="duo-stat-label">${filtre ? 'Matchs de ' + stEsc(filtre) : 'Total matchs'}</div><div class="duo-stat-value">${totalMatchs}</div></div>`;
 
-  document.getElementById('tbody-duos').innerHTML = confrontations.map(c => {
-    const hasPaused = paused.includes(c.j1) || paused.includes(c.j2);
-    const prio = hasPaused
-      ? `<span style="font-size:11px;background:var(--gray-100);color:var(--text-soft);padding:2px 8px;border-radius:100px;font-weight:600">⏸ pause</span>`
-      : c.n===0?`<span class="badge-urgent">Jamais joué</span>`:'—';
-    const ratioTd = c.n>0 ? `${c.ratioJ1}% pour ${c.j1}` : '—';
-    return `<tr style="${hasPaused ? 'opacity:.55' : ''}"><td><strong>${c.j1}</strong> vs <strong>${c.j2}</strong></td><td class="col-num">${c.n}</td><td class="col-num">${ratioTd}</td><td>${prio}</td></tr>`;
-  }).join('');
+  document.getElementById('tbody-duos').innerHTML = confrontations.length ? confrontations.map(c => {
+    const prio = c.n === 0 ? `<span class="badge-urgent">Jamais joué</span>` : '—';
+    const ratioTd = c.n > 0 ? `${c.ratioJ1}% pour ${stEsc(c.j1)}` : '—';
+    return `<tr><td><strong>${stEsc(c.j1)}</strong> vs <strong>${stEsc(c.j2)}</strong></td><td class="col-num">${c.n}</td><td class="col-num">${ratioTd}</td><td>${prio}</td></tr>`;
+  }).join('') : `<tr><td colspan="4"><div class="stats-vide">Pas assez de joueurs actifs pour former des confrontations.</div></td></tr>`;
 }
 
 // ─── Render: Joueurs ──────────────────────────────────────────────────────────
