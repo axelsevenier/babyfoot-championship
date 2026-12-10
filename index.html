@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=113">
+  <link rel="stylesheet" href="style.css?v=114">
 </head>
 <body>
 
@@ -162,6 +162,7 @@
           <button type="button" class="suggest-arrow" onclick="suggestMatch(-1)" title="Proposition précédente">◀</button>
           <button type="button" class="suggest-main" onclick="suggestMatch(1)">🎲 Proposer un match équilibré</button>
           <button type="button" class="suggest-arrow" onclick="suggestMatch(1)" title="Proposition suivante">▶</button>
+          <button type="button" class="suggest-arrow suggest-info-btn" onclick="ouvrirReglesSuggestion()" title="Comment les matchs sont proposés" aria-label="Règles de priorité des propositions">i</button>
         </div>
         <div id="suggest-info" style="display:none;white-space:pre-line;line-height:1.6;font-size:11.5px;color:var(--text-soft);text-align:center;margin:-.75rem 0 1.25rem"></div>
         <div class="form-section">
@@ -241,8 +242,11 @@
     <section id="page-matchs" class="page">
       <div class="page-header"><h2>Historique des matchs</h2><span class="page-sub" id="match-count-label"></span></div>
       <div class="filters-row">
-        <select id="h-mois" class="form-select filter-select" onchange="renderHistory()"><option value="">Tous les mois</option></select>
-        <select id="h-joueur" class="form-select filter-select" onchange="renderHistory()"><option value="">Tous les joueurs</option></select>
+        <select id="h-mois" class="form-select filter-select" onchange="renderHistory()" aria-label="Période"><option value="">Depuis le début</option></select>
+        <select id="h-joueur" class="form-select filter-select" onchange="renderHistory()" aria-label="Joueur"><option value="">Tous les joueurs</option></select>
+        <select id="h-resultat" class="form-select filter-select" onchange="renderHistory()" aria-label="Résultat" style="display:none">
+          <option value="">Victoires et défaites</option><option value="v">Victoires</option><option value="d">Défaites</option>
+        </select>
       </div>
       <div id="history-list"></div>
     </section>
@@ -254,7 +258,8 @@
         <span class="page-sub" id="duos-sub">Équilibrage des coéquipiers</span>
       </div>
       <div class="filters-row">
-        <select id="duo-mois" class="form-select filter-select" onchange="renderDuos()"><option value="">Toute la saison</option></select>
+        <select id="duo-mois" class="form-select filter-select" onchange="renderDuos()" aria-label="Période"><option value="">Depuis le début</option></select>
+        <select id="duo-joueur" class="form-select filter-select" onchange="renderDuos()" aria-label="Joueur"><option value="">Tous les joueurs</option></select>
       </div>
       <div class="duo-stats-grid" id="duo-stats-grid"></div>
       <div class="card">
@@ -347,6 +352,20 @@
     </div>
   </div>
 
-  <script src="app.js?v=113"></script>
+  <!-- PETITE FENÊTRE (listes de matchs, règles) -->
+  <div id="mini-modal" class="mini-modal" style="display:none" onclick="if(event.target===this)fermerMiniModal()">
+    <div class="mini-modal-box" role="dialog" aria-modal="true" aria-labelledby="mini-modal-titre">
+      <div class="mini-modal-tete">
+        <div>
+          <h2 id="mini-modal-titre"></h2>
+          <p id="mini-modal-sous" class="mini-modal-sous"></p>
+        </div>
+        <button type="button" id="mini-modal-fermer" class="mini-modal-fermer" onclick="fermerMiniModal()" aria-label="Fermer">×</button>
+      </div>
+      <div id="mini-modal-corps"></div>
+    </div>
+  </div>
+
+  <script src="app.js?v=114"></script>
 </body>
 </html>
