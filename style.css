@@ -1247,3 +1247,56 @@ main {
 .regles-liste li strong { color: var(--text); }
 .regles-liste li span { color: var(--text-soft); font-size: 12px; line-height: 1.45; }
 .regles-note { margin-top: 1rem; padding-top: .8rem; border-top: 1px solid var(--border); font-size: 11.5px; color: var(--text-soft); line-height: 1.5; }
+
+/* ─── Cotes du match (saisie 2v2) ───────────────────────────────── */
+.cotes-card { margin: -.5rem 0 1.25rem; }
+.cotes-card > .cotes-tete, .cotes-card > .cotes-corps { border: 1px solid var(--border); }
+.cotes-tete {
+  background: var(--wood-900);
+  color: #f4ede1;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  font-family: var(--font-display);
+  font-size: 17px;
+  letter-spacing: .06em;
+}
+.cotes-corps {
+  border-top: none !important;
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+  padding: 12px;
+  background: var(--surface);
+}
+.cotes-duel { display: flex; gap: 10px; align-items: stretch; }
+.cotes-vs { align-self: center; font-family: var(--font-display); font-size: 18px; color: var(--gray-400); letter-spacing: .08em; }
+.cote-bloc { flex: 1; min-width: 0; border-radius: 10px; padding: 10px 12px; border: 1.5px solid transparent; }
+.cote-a { background: var(--blue-light); color: var(--blue); }
+.cote-b { background: var(--red-light); color: var(--red); }
+.cote-a.favori { border-color: var(--blue); }
+.cote-b.favori { border-color: var(--red); }
+.cote-haut { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 2px 6px; }
+.cote-equipe { white-space: nowrap; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
+.cote-tag { font-size: 10px; font-weight: 600; opacity: .85; }
+.cote-a .cote-tag.fav { background: var(--blue); color: #fff; opacity: 1; border-radius: 100px; padding: 1px 7px; }
+.cote-b .cote-tag.fav { background: var(--red); color: #fff; opacity: 1; border-radius: 100px; padding: 1px 7px; }
+.cote-noms { font-size: 13px; font-weight: 600; margin: 3px 0 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cote-valeur { font-family: var(--font-display); font-size: 38px; line-height: 1; letter-spacing: .03em; }
+.cotes-barre { display: flex; height: 7px; border-radius: 100px; overflow: hidden; margin: 12px 0 4px; }
+.cotes-barre .a { background: var(--blue); transition: width .3s; }
+.cotes-barre .b { background: var(--red); transition: width .3s; }
+.cotes-pct { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-soft); margin-bottom: 10px; }
+.cotes-forme { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; border-top: 1px dashed var(--border); padding-top: 8px; }
+.cote-forme-ligne { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 12px; padding: 3px 0; }
+.cote-chip { display: inline-flex; width: 17px; height: 17px; border-radius: 4px; font-size: 10px; font-style: normal; font-weight: 700; align-items: center; justify-content: center; margin-left: 2px; }
+.cote-chip.v { background: var(--green-light); color: var(--green-dark); }
+.cote-chip.d { background: var(--red-light); color: var(--red); }
+.cote-nouveau { font-size: 11px; color: var(--text-soft); font-style: italic; }
+.cotes-pied { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; font-size: 11.5px; color: var(--text-soft); margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border); }
+.cotes-pied b { color: var(--text); font-weight: 600; }
+.cotes-note { text-align: center; font-size: 11px; color: var(--text-soft); margin-top: 6px; }
+[data-theme="dark"] .cote-a { color: #7db3f7; }
+[data-theme="dark"] .cote-b { color: #f78c8c; }
+@media (max-width: 420px) {
+  .cotes-duel { gap: 6px; }
+  .cote-valeur { font-size: 32px; }
+  .cotes-forme { grid-template-columns: 1fr; }
+}
