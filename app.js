@@ -832,8 +832,119 @@ function ouvrirReglesSuggestion() {
 }
 window.ouvrirReglesSuggestion = ouvrirReglesSuggestion;
 
+// ─── Cotes façon paris sportifs (2v2 uniquement) ──────────────────────────────
+// Niveau Elo rejoué sur tout l'historique + forme récente + historique de l'affiche exacte, marge 6 %
+const COTE_MARGE = 1.06, COTE_MIN = 1.05, COTE_MAX = 15;
+const ELO_K = 24, FORME_N = 10, FORME_DECROISSANCE = 0.85, FORME_POIDS = 200, AFFICHE_POIDS = 6;
+let eloCache = { key: '', R: {}, hist: {} };
+
+function calculerElo() {
+  const matchs = state['2v2'].matchs;
+  const key = `${matchs.length}|${matchs.map(m => `${m._id}:${m.ba}-${m.bb}:${m.a1}${m.a2}${m.b1}${m.b2}`).join(',')}`;
+  if (eloCache.key === key) return eloCache;
+  const R = {}, hist = {};
+  const r = j => (R[j] ??= 1500);
+  // Ordre chronologique : les identifiants Firebase (push) sont croissants dans le temps
+  [...matchs].sort((x, y) => (x._id < y._id ? -1 : x._id > y._id ? 1 : 0)).forEach(m => {
+    const A = [m.a1, m.a2], B = [m.b1, m.b2];
+    if (A.concat(B).some(j => !j)) return;
+    const ra = (r(A[0]) + r(A[1])) / 2, rb = (r(B[0]) + r(B[1])) / 2;
+    const attendu = 1 / (1 + Math.pow(10, (rb - ra) / 400));
+    const gagneA = m.ba > m.bb ? 1 : 0;
+    // Plus l'écart de buts est grand, plus le match compte (5 buts d'écart ≈ coefficient 1)
+    const ecart = Math.log(Math.abs(m.ba - m.bb) + 1) / Math.log(6);
+    const delta = ELO_K * ecart * (gagneA - attendu);
+    A.forEach(j => { R[j] += delta; (hist[j] ??= []).push(gagneA); });
+    B.forEach(j => { R[j] -= delta; (hist[j] ??= []).push(1 - gagneA); });
+  });
+  eloCache = { key, R, hist };
+  return eloCache;
+}
+
+function formeJoueur(hist, j) {
+  const h = (hist[j] || []).slice(-FORME_N);
+  if (!h.length) return 0.5;
+  let s = 0, w = 0;
+  h.forEach((v, i) => { const p = Math.pow(FORME_DECROISSANCE, h.length - 1 - i); s += v * p; w += p; });
+  return s / w;
+}
+
+function calculerCotes(tA, tB) {
+  const { R, hist } = calculerElo();
+  const elo = j => R[j] ?? 1500;
+  const niveauA = (elo(tA[0]) + elo(tA[1])) / 2, niveauB = (elo(tB[0]) + elo(tB[1])) / 2;
+  const formeA = (formeJoueur(hist, tA[0]) + formeJoueur(hist, tA[1])) / 2;
+  const formeB = (formeJoueur(hist, tB[0]) + formeJoueur(hist, tB[1])) / 2;
+  const diff = (niveauA - niveauB) + FORME_POIDS * (formeA - formeB);
+  const pModele = 1 / (1 + Math.pow(10, -diff / 400));
+  // Historique de l'affiche exacte (mêmes équipes, quel que soit le côté)
+  const memes = (x, y) => x.length === y.length && x.every(j => y.includes(j));
+  let vA = 0, n = 0;
+  state['2v2'].matchs.forEach(m => {
+    const X = [m.a1, m.a2], Y = [m.b1, m.b2];
+    if (memes(X, tA) && memes(Y, tB)) { n++; if (m.ba > m.bb) vA++; }
+    else if (memes(X, tB) && memes(Y, tA)) { n++; if (m.bb > m.ba) vA++; }
+  });
+  const pA = (pModele * AFFICHE_POIDS + vA) / (AFFICHE_POIDS + n);
+  const cote = p => Math.min(COTE_MAX, Math.max(COTE_MIN, 1 / (p * COTE_MARGE)));
+  return { pA, coteA: cote(pA), coteB: cote(1 - pA), vA, n, niveauA, niveauB, hist };
+}
+
+function renderCotes() {
+  const el = document.getElementById('cotes-match');
+  if (!el) return;
+  const ids = ['s-a1', 's-a2', 's-b1', 's-b2'];
+  const [a1, a2, b1, b2] = ids.map(id => document.getElementById(id)?.value || '');
+  const tous = [a1, a2, b1, b2];
+  if (currentMode !== '2v2' || tous.some(j => !j) || new Set(tous).size < 4) { el.style.display = 'none'; return; }
+  const tA = [a1, a2], tB = [b1, b2];
+  const c = calculerCotes(tA, tB);
+  const pctA = Math.round(c.pA * 100), pctB = 100 - pctA;
+  const favA = c.pA >= 0.5;
+  const chips = j => {
+    const h = (c.hist[j] || []).slice(-5);
+    if (!h.length) return '<span class="cote-nouveau">aucun match</span>';
+    return h.map(v => `<i class="cote-chip ${v ? 'v' : 'd'}">${v ? 'V' : 'D'}</i>`).join('');
+  };
+  const ligne = j => `<div class="cote-forme-ligne"><span>${j}</span><span>${chips(j)}</span></div>`;
+  const tag = fav => fav ? '<span class="cote-tag fav">Favori</span>' : '<span class="cote-tag">Outsider</span>';
+  const affiche = c.n
+    ? `Cette affiche : <b>${c.vA} V – ${c.n - c.vA} D</b> pour A (${c.n} match${c.n > 1 ? 's' : ''})`
+    : 'Affiche inédite';
+  el.innerHTML = `
+    <div class="cotes-tete"><span>Cotes · vainqueur du match</span></div>
+    <div class="cotes-corps">
+      <div class="cotes-duel">
+        <div class="cote-bloc cote-a ${favA ? 'favori' : ''}">
+          <div class="cote-haut"><span class="cote-equipe">Équipe A</span>${tag(favA)}</div>
+          <div class="cote-noms">${a1} &amp; ${a2}</div>
+          <div class="cote-valeur">${c.coteA.toFixed(2)}</div>
+        </div>
+        <div class="cotes-vs">VS</div>
+        <div class="cote-bloc cote-b ${!favA ? 'favori' : ''}">
+          <div class="cote-haut"><span class="cote-equipe">Équipe B</span>${tag(!favA)}</div>
+          <div class="cote-noms">${b1} &amp; ${b2}</div>
+          <div class="cote-valeur">${c.coteB.toFixed(2)}</div>
+        </div>
+      </div>
+      <div class="cotes-barre"><div class="a" style="width:${pctA}%"></div><div class="b" style="width:${pctB}%"></div></div>
+      <div class="cotes-pct"><span>${pctA} % de chances</span><span>${pctB} % de chances</span></div>
+      <div class="cotes-forme">
+        <div>${ligne(a1)}${ligne(a2)}</div>
+        <div>${ligne(b1)}${ligne(b2)}</div>
+      </div>
+      <div class="cotes-pied">
+        <span>${affiche}</span>
+        <span>Niveau : <b>${Math.round(c.niveauA)}</b> vs <b>${Math.round(c.niveauB)}</b></span>
+      </div>
+    </div>
+    <div class="cotes-note">5 derniers matchs, le plus récent à droite</div>`;
+  el.style.display = 'block';
+}
+
 function updateWinnerPreview() {
   syncChips();
+  renderCotes();
   const preview = document.getElementById('winner-preview');
   if (!preview) return;
   let ba, bb, labelA, labelB;
